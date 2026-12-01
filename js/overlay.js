@@ -1,333 +1,534 @@
 /* ============================================================
-   Aniimo-MAP — Stage de overlay (mapa translúcido sobre o jogo)
-   Funções: arrasto, redimensionamento, opacidade, zoom, rotação,
-   controles ocultos, flutuar via Document Picture-in-Picture.
+   OverlayStage — motor do overlay de mapa do Roubo dos Ovos.
+
+   Recursos:
+   - Mapa sobreposto, opacidade/zoom/rotação ajustáveis
+   - Modo grande (tela cheia) ou pequeno (canto)
+   - Camada de ícones (baús, ovos, chaves, portas, desafios, bosses) com toggle
+   - Calibração: toque no mapa para posicionar ícones (salvo por Santuário)
+   - Leitura de localização: captura de tela + box do minimapa + seleção do
+     Santuário (mesma ideia do palace-finder: reconhece qual mapa você está)
+   - Arrasto, redimensionamento, Atalhos de teclado, Document PiP
    ============================================================ */
 (function () {
   "use strict";
 
-  const DIFF_LABEL = {
-    iniciante: "Iniciante",
-    dificuldade: "Difícil",
-    caos: "Pesadelo/Caos",
-    nao_usado: "Não usado",
-  };
+  const ICONS = window.ANIIMO_ICONS || {};
+  const STORE_KEY = "aniimo_overlay_markers_v1";
 
-  function el(tag, cls, attrs) {
-    const e = document.createElement(tag);
-    if (cls) e.className = cls;
-    if (attrs) for (const k in attrs) e.setAttribute(k, attrs[k]);
-    return e;
+  /* ---------- armazenamento de marcadores calibrados ---------- */
+  function loadMarkers() {
+    try { return JSON.parse(localStorage.getItem(STORE_KEY) || "{}"); }
+    catch (e) { return {}; }
+  }
+  function saveMarkers(data) {
+    try { localStorage.setItem(STORE_KEY, JSON.stringify(data)); } catch (e) {}
+  }
+  function getSanctumMarkers(id) {
+    const all = loadMarkers();
+    return all[id] || [];
   }
 
-  function clamp(v, lo, hi) { return Math.min(hi, Math.max(lo, v)); }
-
+  /* ---------- classe principal ---------- */
   class OverlayStage {
-    /**
-     * @param {HTMLElement} root elemento onde o stage será montado
-     * @param {object} sanctum { id, title, difficulty, url }
-     * @param {object} opts { standalone, onClose }
-     */
-    constructor(root, sanctum, opts) {
-      opts = opts || {};
+    constructor(root) {
       this.root = root;
-      this.sanctum = sanctum;
-      this.standalone = !!opts.standalone;
-      this.onClose = opts.onClose || function () {};
+      this.sanctum = null;
       this.open = false;
 
       // estado visual
-      this.opacity = parseFloat(localStorage.getItem("aniimo-overlay-opacity")) || 0.55;
-      this.zoom = parseFloat(localStorage.getItem("aniimo-overlay-zoom")) || 1;
-      this.rotation = parseInt(localStorage.getItem("aniimo-overlay-rot"), 10) || 0;
-      this.x = null;
-      this.y = null;
-      this.w = null;
-      this.h = null;
-      this.controlsHidden = false;
+      this.opacity = 0.55;
+      this.zoom = 1;
+      this.rotation = 0;
+      this.mode = "large"; // large | small
+      this.scale = 1;
+
+      // toggles de camadas
+      this.layers = {
+        bau: true, ovo: true, chave: true,
+        porta_principal: true, porta_secundaria: true,
+        desafio: true, boss: true
+      };
+
+      // calibração
+      this.calibrating = false;
+      this.calibType = "bau";
+
+      // posição do jogador
+      this.playerPos = null; // {x, y} em % do mapa
 
       this._build();
-      this._bindPointer();
-      this._bindKeys();
+      this._bind();
     }
 
+    /* ---------------- construção do DOM ---------------- */
     _build() {
-      this.root.innerHTML = "";
-      this.root.classList.add("open");
-      if (this.standalone) document.body.classList.add("standalone");
+      this.root.className = "stage-root";
+      this.root.innerHTML = `
+        <div class="stage mode-large" id="ovStage">
+          <img class="map-img" id="ovMap" alt="">
+          <div class="layer" id="ovLayer"></div>
+          <div class="pos-marker" id="ovPlayer" style="display:none">
+            <div class="dot">▶</div>
+          </div>
+        </div>
 
-      // fundo (só na página de galeria; no standalone é transparente)
-      if (!this.standalone) {
-        this.backdrop = el("div", "stage-backdrop");
-        this.root.appendChild(this.backdrop);
-      }
+        <div class="toolbar" id="ovToolbar">
+          <div class="panel">
+            <h3>Santuário</h3>
+            <div id="ovTitle" style="font-weight:600;font-size:14px">—</div>
+            <div id="ovSub" style="color:var(--muted);font-size:12px;margin-top:2px"></div>
+          </div>
 
-      this.stage = el("div", "stage");
-      this.root.appendChild(this.stage);
+          <div class="panel">
+            <h3>Ícones</h3>
+            <div class="toggles" id="ovToggles"></div>
+          </div>
 
-      this.canvas = el("div", "stage-canvas");
-      this.img = el("img");
-      this.img.alt = this.sanctum.title;
-      this.img.draggable = false;
-      this.img.addEventListener("error", () => this._showNotice("Mapa não encontrado. Verifique a URL no arquivo js/sanctums.js", true));
-      this.img.addEventListener("load", () => this._applyTransform());
-      this.canvas.appendChild(this.img);
-      this.stage.appendChild(this.canvas);
+          <div class="panel">
+            <h3>Visual</h3>
+            <div class="row"><label>Opacidade</label>
+              <input type="range" id="ovOpacity" min="0" max="100" value="55">
+              <span class="val" id="ovOpacityVal">55</span></div>
+            <div class="row"><label>Zoom</label>
+              <input type="range" id="ovZoom" min="50" max="200" value="100">
+              <span class="val" id="ovZoomVal">100</span></div>
+            <div class="row"><label>Rotação</label>
+              <input type="range" id="ovRot" min="-180" max="180" value="0">
+              <span class="val" id="ovRotVal">0</span></div>
+            <div class="row">
+              <button id="ovModeLarge" class="small">Tela grande</button>
+              <button id="ovModeSmall" class="small">Canto</button>
+            </div>
+          </div>
 
-      // barra de controles (também é o cabo de arrasto)
-      this.controls = el("div", "stage-controls");
-      this.controls.innerHTML =
-        '<span class="title"></span>' +
-        '<span class="grp"><label>Opacidade</label><input type="range" min="0.05" max="1" step="0.01"></span>' +
-        '<span class="grp"><label>Zoom</label><input type="range" min="0.3" max="4" step="0.05"></span>' +
-        '<span class="grp"><label>Rotação</label><input type="range" min="0" max="360" step="15"></span>' +
-        '<span class="spacer"></span>' +
-        '<span class="grp"><button class="icon" data-act="rot-l" title="Girar 90° (←)">⟲</button>' +
-        '<button class="icon" data-act="rot-r" title="Girar 90° (→)">↻</button>' +
-        '<button class="icon" data-act="toggle" title="Ocultar controles (H)">☰</button>' +
-        '<button data-act="close" title="Fechar (Esc)">Fechar</button></span>';
-      this.controls.querySelector(".title").textContent = this.sanctum.title;
-      this.stage.appendChild(this.controls);
+          <div class="panel">
+            <h3>Localização</h3>
+            <button id="ovLocate" class="primary small" style="width:100%">Capturar minimapa</button>
+            <button id="ovClearPos" class="small" style="width:100%;margin-top:6px">Limpar posição</button>
+            <div id="ovPosInfo" style="color:var(--muted);font-size:11px;margin-top:6px"></div>
+          </div>
 
-      // faixa invisível para arrastar quando a barra está escondida
-      this.dragStrip = el("div", "stage-drag-strip");
-      this.stage.appendChild(this.dragStrip);
+          <div class="panel">
+            <h3>Calibrar ícones</h3>
+            <div class="row">
+              <select id="ovCalibType" style="flex:1"></select>
+            </div>
+            <button id="ovCalibMode" class="small" style="width:100%;margin-top:6px">Iniciar calibração</button>
+            <button id="ovCalibClear" class="small danger" style="width:100%;margin-top:6px">Apagar marcadores</button>
+          </div>
 
-      this.resizeHandle = el("div", "stage-resize");
-      this.stage.appendChild(this.resizeHandle);
+          <div class="panel">
+            <button id="ovFluxar" class="small" style="width:100%">Flutuar sobre o jogo</button>
+            <button id="ovClose" class="small danger" style="width:100%;margin-top:6px">Fechar overlay</button>
+          </div>
+        </div>
 
-      // botões extras (flutuar / nova janela) — só no standalone
-      if (this.standalone) {
-        const bar = el("div", "stage-bar");
-        bar.style.cssText = "position:fixed;top:8px;left:8px;z-index:10;display:flex;gap:8px;";
-        const floatBtn = el("button", "primary", { title: "Mover a janela para cima do jogo (Chrome/Edge)" });
-        floatBtn.textContent = "⤢ Flutuar sobre o jogo";
-        floatBtn.addEventListener("click", () => this._float());
-        const newWinBtn = el("button", { title: "Abrir em uma janela grande (segundo monitor)" });
-        newWinBtn.textContent = "⧉ Janela grande";
-        newWinBtn.addEventListener("click", () => {
-          window.open(window.location.href.split("#")[0] + "?sanctum=" + this.sanctum.id, "aniimo-overlay-" + this.sanctum.id);
-        });
-        bar.appendChild(floatBtn);
-        bar.appendChild(newWinBtn);
-        this.root.appendChild(bar);
-        this.floatBtn = floatBtn;
-      }
+        <div class="status-pill" id="ovStatus">Overlay pronto</div>
+        <div class="hint" id="ovHint" style="display:none"></div>
+      `;
 
-      // controles de entrada
-      const opacityInput = this.controls.querySelector('input[type="range"]');
-      const zoomInput = this.controls.querySelectorAll('input[type="range"]')[1];
-      const rotInput = this.controls.querySelectorAll('input[type="range"]')[2];
+      this.stage = this.root.querySelector("#ovStage");
+      this.mapImg = this.root.querySelector("#ovMap");
+      this.layer = this.root.querySelector("#ovLayer");
+      this.playerEl = this.root.querySelector("#ovPlayer");
+      this.toolbar = this.root.querySelector("#ovToolbar");
+      this.statusEl = this.root.querySelector("#ovStatus");
+      this.hintEl = this.root.querySelector("#ovHint");
 
-      opacityInput.value = this.opacity;
-      opacityInput.addEventListener("input", (e) => {
-        this.opacity = parseFloat(e.target.value);
-        localStorage.setItem("aniimo-overlay-opacity", this.opacity);
-        this._applyTransform();
-      });
+      // monta os toggles de ícones
+      const togglesEl = this.root.querySelector("#ovToggles");
+      togglesEl.innerHTML = Object.keys(ICONS).map(k => `
+        <button data-layer="${k}" class="${this.layers[k] ? "" : "off"}">
+          <img src="${ICONS[k].img}" alt="" onerror="this.style.visibility='hidden'">
+          ${ICONS[k].label}
+        </button>`).join("");
 
-      zoomInput.value = this.zoom;
-      zoomInput.addEventListener("input", (e) => {
-        this.zoom = parseFloat(e.target.value);
-        localStorage.setItem("aniimo-overlay-zoom", this.zoom);
-        this._applyTransform();
-      });
-
-      rotInput.value = this.rotation;
-      rotInput.addEventListener("input", (e) => {
-        this.rotation = parseInt(e.target.value, 10);
-        localStorage.setItem("aniimo-overlay-rot", this.rotation);
-        this._applyTransform();
-      });
-
-      this.controls.querySelectorAll("button[data-act]").forEach((b) => {
-        b.addEventListener("click", (e) => {
-          e.stopPropagation();
-          const act = b.getAttribute("data-act");
-          if (act === "rot-l") this.rotation = (this.rotation - 90 + 360) % 360;
-          if (act === "rot-r") this.rotation = (this.rotation + 90) % 360;
-          if (act === "rot-l" || act === "rot-r") {
-            rotInput.value = this.rotation;
-            localStorage.setItem("aniimo-overlay-rot", this.rotation);
-            this._applyTransform();
-          }
-          if (act === "toggle") this._toggleControls();
-          if (act === "close") this.close();
-        });
-      });
-
-      // carrega o mapa
-      this.img.src = this.sanctum.url;
-
-      // tamanho inicial
-      const rect = this.root.getBoundingClientRect();
-      this._initSize(rect.width || window.innerWidth, rect.height || window.innerHeight);
-      this.open = true;
+      // seletor de tipo de calibração
+      const calibSel = this.root.querySelector("#ovCalibType");
+      calibSel.innerHTML = Object.keys(ICONS).map(k =>
+        `<option value="${k}">${ICONS[k].label}</option>`).join("");
     }
 
-    _initSize(availW, availH) {
-      const maxW = Math.min(availW * 0.8, 900);
-      const maxH = Math.min(availH * 0.8, 720);
-      this.w = maxW;
-      this.h = maxH;
-      this.x = (availW - maxW) / 2;
-      this.y = (availH - maxH) / 2;
-      this._position();
-    }
+    /* ---------------- bindings ---------------- */
+    _bind() {
+      // arrasto do stage
+      this._drag(this.stage);
 
-    _position() {
-      const s = this.stage.style;
-      s.left = this.x + "px";
-      s.top = this.y + "px";
-      s.width = this.w + "px";
-      s.height = this.h + "px";
+      // toggles
+      this.root.querySelector("#ovToggles").addEventListener("click", e => {
+        const btn = e.target.closest("button[data-layer]");
+        if (!btn) return;
+        const k = btn.dataset.layer;
+        this.layers[k] = !this.layers[k];
+        btn.classList.toggle("off", !this.layers[k]);
+        this._renderMarkers();
+      });
+
+      // sliders
+      const op = this.root.querySelector("#ovOpacity");
+      op.addEventListener("input", () => {
+        this.opacity = op.value / 100;
+        this.stage.style.opacity = this.opacity;
+        this.root.querySelector("#ovOpacityVal").textContent = op.value;
+      });
+      const zo = this.root.querySelector("#ovZoom");
+      zo.addEventListener("input", () => {
+        this.zoom = zo.value / 100;
+        this._applyTransform();
+        this.root.querySelector("#ovZoomVal").textContent = zo.value;
+      });
+      const ro = this.root.querySelector("#ovRot");
+      ro.addEventListener("input", () => {
+        this.rotation = parseInt(ro.value, 10);
+        this._applyTransform();
+        this.root.querySelector("#ovRotVal").textContent = ro.value;
+      });
+
+      // modos
+      this.root.querySelector("#ovModeLarge").addEventListener("click", () => this._setMode("large"));
+      this.root.querySelector("#ovModeSmall").addEventListener("click", () => this._setMode("small"));
+
+      // localização
+      this.root.querySelector("#ovLocate").addEventListener("click", () => this._startCapture());
+      this.root.querySelector("#ovClearPos").addEventListener("click", () => {
+        this.playerPos = null;
+        this.playerEl.style.display = "none";
+        this._setPosInfo("");
+      });
+
+      // calibração
+      this.root.querySelector("#ovCalibType").addEventListener("change", e => {
+        this.calibType = e.target.value;
+      });
+      this.root.querySelector("#ovCalibMode").addEventListener("click", () => this._toggleCalib());
+      this.root.querySelector("#ovCalibClear").addEventListener("click", () => this._clearMarkers());
+
+      // flutuar / fechar
+      this.root.querySelector("#ovFluxar").addEventListener("click", () => this._floatOnGame());
+      this.root.querySelector("#ovClose").addEventListener("click", () => this.close());
+
+      // toque no mapa (calibração ou posição)
+      this.stage.addEventListener("click", e => this._onStageClick(e));
+
+      // teclado
+      document.addEventListener("keydown", e => {
+        if (!this.open) return;
+        if (e.key === "Escape") this.close();
+        else if (e.key === "+") this._adjustZoom(0.1);
+        else if (e.key === "-") this._adjustZoom(-0.1);
+        else if (e.key === "r" || e.key === "R") this._setMode(this.mode === "large" ? "small" : "large");
+      });
     }
 
     _applyTransform() {
-      this.canvas.style.opacity = this.opacity;
-      this.canvas.style.transform =
-        "rotate(" + this.rotation + "deg) scale(" + this.zoom + ")";
+      this.stage.style.transform =
+        `scale(${this.zoom}) rotate(${this.rotation}deg)`;
     }
 
-    _bindPointer() {
-      let mode = null, startX = 0, startY = 0, startLeft = 0, startTop = 0, startW = 0, startH = 0;
-      const onDown = (e) => {
-        if (e.button !== undefined && e.button !== 0) return;
-        const target = e.target;
-        if (target.closest(".stage-resize")) {
-          mode = "resize";
-        } else if (target.closest(".stage-controls") || target.closest(".stage-drag-strip") || target.closest(".stage")) {
-          mode = "move";
-        } else {
-          return;
-        }
-        const p = e.touches ? e.touches[0] : e;
-        startX = p.clientX;
-        startY = p.clientY;
-        startLeft = this.x;
-        startTop = this.y;
-        startW = this.w;
-        startH = this.h;
-        this._hideNotice();
-        e.preventDefault();
-        window.addEventListener("pointermove", onMove);
-        window.addEventListener("pointerup", onUp);
-      };
-      const onMove = (e) => {
-        if (!mode) return;
-        const p = e.touches ? e.touches[0] : e;
-        const dx = p.clientX - startX;
-        const dy = p.clientY - startY;
-        if (mode === "move") {
-          this.x = clamp(startLeft + dx, -this.w + 80, window.innerWidth - 80);
-          this.y = clamp(startTop + dy, 0, window.innerHeight - 60);
-          this._position();
-        } else if (mode === "resize") {
-          this.w = clamp(startW + dx, 220, window.innerWidth);
-          this.h = clamp(startH + dy, 220, window.innerHeight);
-          this._position();
-        }
-      };
-      const onUp = () => {
-        mode = null;
-        window.removeEventListener("pointermove", onMove);
-        window.removeEventListener("pointerup", onUp);
-      };
-      this.stage.addEventListener("pointerdown", onDown);
+    _adjustZoom(delta) {
+      this.zoom = Math.min(2, Math.max(0.5, this.zoom + delta));
+      const z = this.root.querySelector("#ovZoom");
+      z.value = Math.round(this.zoom * 100);
+      this.root.querySelector("#ovZoomVal").textContent = z.value;
+      this._applyTransform();
     }
 
-    _bindKeys() {
-      this._keyHandler = (e) => {
-        if (e.key === "Escape") { this.close(); }
-        else if (e.key === "h" || e.key === "H") { this._toggleControls(); }
-        else if (e.key === "+" || e.key === "=") {
-          this.zoom = clamp(this.zoom + 0.1, 0.3, 4);
-          this._syncZoom(); this._applyTransform();
-        } else if (e.key === "-" || e.key === "_") {
-          this.zoom = clamp(this.zoom - 0.1, 0.3, 4);
-          this._syncZoom(); this._applyTransform();
-        } else if (e.key === "ArrowLeft") {
-          this.rotation = (this.rotation - 15 + 360) % 360;
-          this._syncRot(); this._applyTransform();
-        } else if (e.key === "ArrowRight") {
-          this.rotation = (this.rotation + 15) % 360;
-          this._syncRot(); this._applyTransform();
-        }
-      };
-      window.addEventListener("keydown", this._keyHandler);
+    _setMode(mode) {
+      this.mode = mode;
+      this.stage.classList.toggle("mode-large", mode === "large");
+      this.stage.classList.toggle("mode-small", mode === "small");
+      this.root.querySelector("#ovModeLarge").classList.toggle("active", mode === "large");
+      this.root.querySelector("#ovModeSmall").classList.toggle("active", mode === "small");
+      this._renderMarkers();
+      this._positionPlayer();
     }
 
-    _syncZoom() {
-      const inputs = this.controls.querySelectorAll('input[type="range"]');
-      inputs[1].value = this.zoom;
-      localStorage.setItem("aniimo-overlay-zoom", this.zoom);
-    }
-    _syncRot() {
-      const inputs = this.controls.querySelectorAll('input[type="range"]');
-      inputs[2].value = this.rotation;
-      localStorage.setItem("aniimo-overlay-rot", this.rotation);
-    }
-
-    _toggleControls() {
-      this.controlsHidden = !this.controlsHidden;
-      this.controls.classList.toggle("hidden", this.controlsHidden);
-    }
-
-    _showNotice(text, warn) {
-      this._hideNotice();
-      const n = el("div", "stage-notice" + (warn ? " warn" : ""));
-      n.textContent = text;
-      this.root.appendChild(n);
-      this._noticeEl = n;
-      setTimeout(() => this._hideNotice(), 4000);
-    }
-    _hideNotice() {
-      if (this._noticeEl && this._noticeEl.parentNode) this._noticeEl.parentNode.removeChild(this._noticeEl);
-    }
-
-    /** Flutuar a página inteira sobre o jogo via Document Picture-in-Picture. */
-    async _float() {
-      if (!("documentPictureInPicture" in window)) {
-        this._showNotice("Document PiP não está disponível. Use o Chrome ou Edge no PC, ou abra em uma janela grande.", true);
-        return;
-      }
-      try {
-        const pip = await documentPictureInPicture.requestWindow({
-          width: Math.round(this.w),
-          height: Math.round(this.h),
-        });
-        pip.document.title = "Aniimo-MAP — " + this.sanctum.title;
-        // ajusta o stage para o tamanho da janela PiP
-        const fit = () => {
-          this.w = pip.innerWidth;
-          this.h = pip.innerHeight;
-          this.x = 0;
-          this.y = 0;
-          this._position();
-        };
-        pip.addEventListener("resize", fit);
-        fit();
-        // fechar o PiP fecha a janela
-        pip.addEventListener("pagehide", () => {
-          this._showNotice("A janela flutuante foi fechada. Reabra o overlay para usar de novo.");
-        });
-      } catch (err) {
-        this._showNotice("Não foi possível abrir a janela flutuante: " + (err && err.message ? err.message : err), true);
-      }
+    /* ---------------- abertura / fechamento ---------------- */
+    open(sanctum) {
+      this.sanctum = sanctum;
+      this.open = true;
+      this.root.classList.add("open");
+      this.mapImg.src = sanctum.url;
+      this.root.querySelector("#ovTitle").textContent = sanctum.title;
+      const tier = (window.ANIIMO_TIERS || {})[sanctum.difficulty];
+      this.root.querySelector("#ovSub").textContent =
+        `Dificuldade: ${tier ? tier.label : sanctum.difficulty} · Cena ${sanctum.sceneId}`;
+      this._setStatus("Overlay aberto");
+      this._renderMarkers();
+      this._setMode("large");
+      // reseta controles
+      this.root.querySelector("#ovOpacity").value = 55;
+      this.root.querySelector("#ovZoom").value = 100;
+      this.root.querySelector("#ovRot").value = 0;
+      this.opacity = 0.55; this.zoom = 1; this.rotation = 0;
+      this.stage.style.opacity = 0.55;
+      this._applyTransform();
     }
 
     close() {
-      if (!this.open) return;
       this.open = false;
-      window.removeEventListener("keydown", this._keyHandler);
       this.root.classList.remove("open");
-      this.root.innerHTML = "";
-      document.body.classList.remove("standalone");
-      this.onClose();
+      this._setStatus("Overlay fechado");
+      this._hideHint();
+    }
+
+    _setStatus(text, detected) {
+      this.statusEl.textContent = text;
+      this.statusEl.classList.toggle("detected", !!detected);
+    }
+
+    _showHint(text) {
+      this.hintEl.innerHTML = text;
+      this.hintEl.style.display = "block";
+    }
+    _hideHint() { this.hintEl.style.display = "none"; }
+
+    /* ---------------- render de marcadores ---------------- */
+    _renderMarkers() {
+      this.layer.innerHTML = "";
+      if (!this.sanctum || !this.sanctum.id) return;
+      const markers = getSanctumMarkers(this.sanctum.id);
+      markers.forEach(m => {
+        if (!this.layers[m.type]) return;
+        const icon = ICONS[m.type];
+        if (!icon) return;
+        const el = document.createElement("div");
+        el.className = "marker";
+        el.style.left = m.x + "%";
+        el.style.top = m.y + "%";
+        el.style.width = (m.size || 40) + "px";
+        el.style.height = (m.size || 40) + "px";
+        el.innerHTML = `<img src="${icon.img}" alt="${icon.label}" onerror="this.style.visibility='hidden'">
+                         <span class="tip">${icon.label}</span>`;
+        el.addEventListener("contextmenu", e => {
+          e.preventDefault();
+          this._removeMarker(m);
+        });
+        this.layer.appendChild(el);
+      });
+    }
+
+    _removeMarker(marker) {
+      const all = loadMarkers();
+      if (!all[this.sanctum.id]) return;
+      all[this.sanctum.id] = all[this.sanctum.id].filter(m =>
+        !(m.x === marker.x && m.y === marker.y && m.type === marker.type));
+      saveMarkers(all);
+      this._renderMarkers();
+    }
+
+    _clearMarkers() {
+      if (!this.sanctum) return;
+      const all = loadMarkers();
+      delete all[this.sanctum.id];
+      saveMarkers(all);
+      this._renderMarkers();
+      this._setStatus("Marcadores apagados");
+    }
+
+    /* ---------------- calibração ---------------- */
+    _toggleCalib() {
+      this.calibrating = !this.calibrating;
+      const btn = this.root.querySelector("#ovCalibMode");
+      if (this.calibrating) {
+        this.calibType = this.root.querySelector("#ovCalibType").value;
+        btn.textContent = "Finalizar calibração";
+        btn.classList.add("active");
+        this._showHint(`Calibrando <b>${ICONS[this.calibType].label}</b> · clique no mapa para posicionar · botão direito para remover`);
+        this.stage.style.cursor = "crosshair";
+      } else {
+        btn.textContent = "Iniciar calibração";
+        btn.classList.remove("active");
+        this._hideHint();
+        this.stage.style.cursor = "";
+      }
+    }
+
+    _onStageClick(e) {
+      if (!this.sanctum) return;
+      const rect = this.stage.getBoundingClientRect();
+      const x = ((e.clientX - rect.left) / rect.width) * 100;
+      const y = ((e.clientY - rect.top) / rect.height) * 100;
+      if (x < 0 || y < 0 || x > 100 || y > 100) return;
+
+      if (this.calibrating) {
+        const all = loadMarkers();
+        if (!all[this.sanctum.id]) all[this.sanctum.id] = [];
+        all[this.sanctum.id].push({ type: this.calibType, x: Math.round(x), y: Math.round(y), size: 40 });
+        saveMarkers(all);
+        this._renderMarkers();
+        this._setStatus(`Marcador ${ICONS[this.calibType].label} adicionado`);
+      } else if (e.altKey) {
+        // clique com Alt = define posição do jogador
+        this.playerPos = { x, y };
+        this._positionPlayer();
+        this._setPosInfo(`Sua posição: ${Math.round(x)}%, ${Math.round(y)}%`);
+      }
+    }
+
+    /* ---------------- posição do jogador ---------------- */
+    _positionPlayer() {
+      if (!this.playerPos) { this.playerEl.style.display = "none"; return; }
+      this.playerEl.style.display = "block";
+      this.playerEl.style.left = this.playerPos.x + "%";
+      this.playerEl.style.top = this.playerPos.y + "%";
+    }
+    _setPosInfo(text) {
+      this.root.querySelector("#ovPosInfo").textContent = text;
+    }
+
+    /* ---------------- leitura de localização (captura) ---------------- */
+    async _startCapture() {
+      if (!navigator.mediaDevices || !navigator.mediaDevices.getDisplayMedia) {
+        this._setStatus("Captura não suportada neste navegador");
+        return;
+      }
+      try {
+        const stream = await navigator.mediaDevices.getDisplayMedia({ video: true, audio: false });
+        this._openCapture(stream);
+      } catch (e) {
+        this._setStatus("Captura cancelada");
+      }
+    }
+
+    _openCapture(stream) {
+      const ov = document.createElement("div");
+      ov.className = "capture-overlay open";
+      ov.innerHTML = `
+        <video id="capVideo" autoplay muted playsinline></video>
+        <div class="capture-hint">Arraste uma caixa sobre o <b>minimapa</b> do jogo. Em seguida clique em “Confirmar”.</div>
+        <div class="capture-box" id="capBox" style="display:none"></div>
+        <div class="capture-actions">
+          <button id="capCancel">Cancelar</button>
+          <button id="capConfirm" class="primary">Confirmar minimapa</button>
+        </div>`;
+      document.body.appendChild(ov);
+      const video = ov.querySelector("#capVideo");
+      video.srcObject = stream;
+      const box = ov.querySelector("#capBox");
+
+      let drag = null;
+      ov.addEventListener("mousedown", e => {
+        if (e.target.closest(".capture-actions") || e.target.closest(".capture-hint")) return;
+        const r = video.getBoundingClientRect();
+        drag = { x0: e.clientX - r.left, y0: e.clientY - r.top, x1: e.clientX - r.left, y1: e.clientY - r.top };
+        box.style.display = "block";
+        box.style.left = drag.x0 + "px"; box.style.top = drag.y0 + "px";
+        box.style.width = "0px"; box.style.height = "0px";
+      });
+      window.addEventListener("mousemove", e => {
+        if (!drag) return;
+        const r = video.getBoundingClientRect();
+        drag.x1 = e.clientX - r.left; drag.y1 = e.clientY - r.top;
+        const x = Math.min(drag.x0, drag.x1), y = Math.min(drag.y0, drag.y1);
+        const w = Math.abs(drag.x1 - drag.x0), h = Math.abs(drag.y1 - drag.y0);
+        box.style.left = x + "px"; box.style.top = y + "px";
+        box.style.width = w + "px"; box.style.height = h + "px";
+      });
+      window.addEventListener("mouseup", () => { drag = null; });
+
+      const cleanup = () => {
+        stream.getTracks().forEach(t => t.stop());
+        ov.remove();
+      };
+      ov.querySelector("#capCancel").addEventListener("click", cleanup);
+      ov.querySelector("#capConfirm").addEventListener("click", () => {
+        if (!drag) { cleanup(); return; }
+        const r = video.getBoundingClientRect();
+        const x = Math.min(drag.x0, drag.x1), y = Math.min(drag.y0, drag.y1);
+        const w = Math.abs(drag.x1 - drag.x0), h = Math.abs(drag.y1 - drag.y0);
+        if (w < 20 || h < 20) { cleanup(); return; }
+        // extrai o crop do minimapa para um canvas (vídeo é mesma origem → pode ler)
+        try {
+          const canvas = document.createElement("canvas");
+          canvas.width = Math.round(w); canvas.height = Math.round(h);
+          const ctx = canvas.getContext("2d");
+          ctx.drawImage(video, x, y, w, h, 0, 0, canvas.width, canvas.height);
+          const dataUrl = canvas.toDataURL("image/png");
+          cleanup();
+          this._matchMinimap(dataUrl);
+        } catch (err) {
+          cleanup();
+          this._setStatus("Não foi possível ler a captura (tamper de segurança)");
+        }
+      });
+    }
+
+    /* converte o crop do minimapa e pede ao usuário para escolher o Santuário.
+       Mesma ideia do palace-finder: reconhecer qual mapa você está pelo minimapa. */
+    _matchMinimap(dataUrl) {
+      const ov = document.createElement("div");
+      ov.className = "capture-overlay open";
+      ov.style.background = "rgba(15,17,23,.92)";
+      ov.innerHTML = `
+        <div style="position:absolute;inset:0;display:grid;place-items:center;padding:24px">
+          <div style="max-width:520px;width:100%">
+            <h2 style="margin:0 0 4px">Minimapa capturado</h2>
+            <p style="color:var(--muted);margin:0 0 16px;font-size:14px">
+              Clique no Santuário que corresponde ao minimapa que você capturou.
+              O overlay abrirá com o mapa e você alinha a sua posição.</p>
+            <img id="mmImg" src="${dataUrl}" style="max-width:100%;border:1px solid var(--line);border-radius:8px;margin-bottom:16px;display:block">
+            <div id="mmGrid" style="display:grid;grid-template-columns:repeat(auto-fill,minmax(96px,1fr));gap:10px;max-height:300px;overflow:auto"></div>
+            <div style="display:flex;gap:10px;margin-top:16px;justify-content:center">
+              <button id="mmCancel">Cancelar</button>
+            </div>
+          </div>
+        </div>`;
+      document.body.appendChild(ov);
+
+      const grid = ov.querySelector("#mmGrid");
+      const sanctums = (window.SANCTUMS_DATA && window.SANCTUMS_DATA.sanctums) || [];
+      sanctums.forEach(s => {
+        const c = document.createElement("div");
+        c.style.cssText = "cursor:pointer;text-align:center;background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:6px";
+        c.innerHTML = `<img src="${s.url}" style="width:100%;aspect-ratio:1;object-fit:contain;border-radius:4px;background:#0b0d13">
+                        <div style="font-size:12px;margin-top:4px">#${s.id}</div>`;
+        c.addEventListener("click", () => {
+          ov.remove();
+          this.open(s);
+          this._setStatus("Santuário identificado pelo minimapa", true);
+          this._showHint("Alinho o overlay sobre o minimapa e clique com <b>Alt</b> no mapa para marcar sua posição.");
+        });
+        grid.appendChild(c);
+      });
+      ov.querySelector("#mmCancel").addEventListener("click", () => ov.remove());
+    }
+
+    /* ---------------- flutuar sobre o jogo (Document PiP) ---------------- */
+    async _floatOnGame() {
+      if (!document.documentElement.requestPictureInPicture) {
+        this._setStatus("Document PiP só no Chrome/Edge desktop");
+        return;
+      }
+      try {
+        await document.documentElement.requestPictureInPicture();
+      } catch (e) {
+        this._setStatus("Não foi possível flutuar");
+      }
+    }
+
+    /* ---------------- arrasto ---------------- */
+    _drag(el) {
+      let drag = null;
+      el.addEventListener("mousedown", e => {
+        if (e.target.closest(".toolbar") || e.target.closest(".marker") || e.target.closest(".pos-marker")) return;
+        if (e.button !== 0) return;
+        drag = { x: e.clientX, y: e.clientY, left: el.offsetLeft, top: el.offsetTop };
+        el.classList.add("dragging");
+        e.preventDefault();
+      });
+      window.addEventListener("mousemove", e => {
+        if (!drag) return;
+        el.style.left = (drag.left + e.clientX - drag.x) + "px";
+        el.style.top = (drag.top + e.clientY - drag.y) + "px";
+      });
+      window.addEventListener("mouseup", () => {
+        drag = null;
+        el.classList.remove("dragging");
+      });
     }
   }
 
-  // Expor para as páginas
   window.OverlayStage = OverlayStage;
-  window.DIFF_LABEL = DIFF_LABEL;
 })();

@@ -3,19 +3,19 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Aniimo-MAP — Overlay</title>
+<title>Aniimo Egg Heist Map — Overlay</title>
 <link rel="stylesheet" href="css/style.css">
 </head>
-<body class="standalone">
+<body class="overlay-body">
 
 <div id="stage-root"></div>
 
 <script src="js/sanctums.js"></script>
+<script src="js/icons.js"></script>
 <script src="js/overlay.js"></script>
 <script>
 (function () {
   "use strict";
-  // Lê ?sanctum=ID da URL; senão usa o primeiro sanctum disponível.
   const data = window.SANCTUMS_DATA && window.SANCTUMS_DATA.sanctums || [];
   const id = parseInt(new URLSearchParams(location.search).get("sanctum"), 10);
   const sanctum = data.find((s) => s.id === id) || data[0];
@@ -23,15 +23,13 @@
   if (!sanctum) {
     document.body.innerHTML =
       '<div style="padding:24px;color:#e8ecf2;font-family:sans-serif">' +
-      'Nenhum mapa encontrado. Adicione dados em <code>data/sanctums.json</code>.</div>';
+      "Nenhum mapa encontrado. Adicione dados em <code>data/sanctums.json</code>.</div>";
     return;
   }
 
-  document.title = "Aniimo-MAP — " + sanctum.title;
-  new OverlayStage(document.getElementById("stage-root"), sanctum, {
-    standalone: true,
-    onClose: function () { document.body.innerHTML = ""; },
-  });
+  document.title = "Aniimo Egg Heist Map — " + sanctum.title;
+  const stage = new OverlayStage(document.getElementById("stage-root"));
+  stage.open(sanctum);
 })();
 </script>
 </body>

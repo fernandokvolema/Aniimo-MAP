@@ -1,28 +1,36 @@
 /* ============================================================
-   Aniimo-MAP — Galeria de Santuários + abertura do overlay
+   Aniimo Egg Heist Map — Galeria + abertura do overlay
    ============================================================ */
 (function () {
   "use strict";
 
   const data = (window.SANCTUMS_DATA && window.SANCTUMS_DATA.sanctums) || [];
+  const TIERS = window.ANIIMO_TIERS || {};
   const grid = document.getElementById("grid");
   const empty = document.getElementById("empty");
   const root = document.getElementById("stage-root");
 
-  const state = { difficulty: "", search: "", stage: null };
+  const state = {
+    tier: "",
+    search: "",
+    mark: "",
+    stage: null
+  };
 
+  function tierBadge(d) {
+    const t = TIERS[d];
+    return t ? t.badge : "nao";
+  }
   function tierLabel(d) {
-    return (window.DIFF_LABEL && window.DIFF_LABEL[d]) || d;
+    const t = TIERS[d];
+    return t ? t.label : d;
   }
 
   function match(s) {
-    if (state.difficulty && s.difficulty !== state.difficulty) return false;
+    if (state.tier && s.difficulty !== state.tier) return false;
     if (state.search) {
       const q = state.search.toLowerCase();
-      const hay = [
-        s.id, s.sceneId, s.title, s.map, s.url,
-        String(s.id), String(s.sceneId),
-      ].join(" ").toLowerCase();
+      const hay = [s.id, s.sceneId, s.title, s.map, s.url].join(" ").toLowerCase();
       if (!hay.includes(q)) return false;
     }
     return true;
@@ -39,38 +47,46 @@
 
       const thumb = document.createElement("div");
       thumb.className = "card-thumb";
+      thumb.style.cssText = "position:relative;width:100%;aspect-ratio:1;background:#0b0d13;border-radius:8px;overflow:hidden";
       const img = document.createElement("img");
       img.src = s.url;
       img.alt = s.title;
       img.loading = "lazy";
+      img.style.cssText = "width:100%;height:100%;object-fit:contain;display:block";
       img.addEventListener("error", () => { img.style.opacity = "0.25"; });
       thumb.appendChild(img);
 
-      const tier = document.createElement("span");
-      tier.className = "tier " + s.difficulty;
-      tier.textContent = tierLabel(s.difficulty);
-      thumb.appendChild(tier);
+      const badge = document.createElement("span");
+      badge.className = "badge " + tierBadge(s.difficulty);
+      badge.textContent = tierLabel(s.difficulty);
+      badge.style.cssText = "position:absolute;top:6px;left:6px";
+      thumb.appendChild(badge);
 
       const body = document.createElement("div");
-      body.className = "card-body";
+      body.className = "meta";
       body.innerHTML =
-        "<h3></h3>" +
-        '<div class="meta"><span>ID da Cena ' + s.sceneId + "</span><span>" + s.map + "</span></div>" +
-        '<div class="actions"></div>';
-      body.querySelector("h3").textContent = s.title;
+        '<div class="title"></div>' +
+        '<div class="row">Cena ' + s.sceneId + " · " + s.map + "</div>";
+      body.querySelector(".title").textContent = s.title;
+
+      const actions = document.createElement("div");
+      actions.className = "actions";
 
       const openBtn = document.createElement("button");
       openBtn.className = "primary";
       openBtn.textContent = "🗺️ Abrir overlay";
       openBtn.addEventListener("click", () => openOverlay(s));
+
       const winBtn = document.createElement("button");
       winBtn.textContent = "⧉ Janela";
       winBtn.title = "Abrir em uma janela grande (segundo monitor)";
       winBtn.addEventListener("click", () => {
         window.open("overlay.html?sanctum=" + s.id, "aniimo-overlay-" + s.id);
       });
-      body.querySelector(".actions").appendChild(openBtn);
-      body.querySelector(".actions").appendChild(winBtn);
+
+      actions.appendChild(openBtn);
+      actions.appendChild(winBtn);
+      body.appendChild(actions);
 
       card.appendChild(thumb);
       card.appendChild(body);
@@ -80,15 +96,13 @@
 
   function openOverlay(s) {
     if (state.stage) state.stage.close();
-    state.stage = new window.OverlayStage(root, s, {
-      standalone: false,
-      onClose: function () { state.stage = null; },
-    });
+    state.stage = new window.OverlayStage(root);
+    state.stage.open(s);
   }
 
   // Filtros
-  document.getElementById("f-difficulty").addEventListener("change", (e) => {
-    state.difficulty = e.target.value;
+  document.getElementById("f-tier").addEventListener("change", (e) => {
+    state.tier = e.target.value;
     render();
   });
   document.getElementById("f-search").addEventListener("input", (e) => {
@@ -96,9 +110,9 @@
     render();
   });
   document.getElementById("btn-reset").addEventListener("click", () => {
-    state.difficulty = "";
+    state.tier = "";
     state.search = "";
-    document.getElementById("f-difficulty").value = "";
+    document.getElementById("f-tier").value = "";
     document.getElementById("f-search").value = "";
     render();
   });

@@ -1,5 +1,5 @@
-// Mapa base dos Santuários Aleatórios do Roubo dos Ovos de Aniimo.
-// Fonte: https://aniimo.kr/pt-br/palace-finder (imagens servidas publicamente pelo site).
+// Dataset dos Santuários Aleatórios do Roubo dos Ovos de Aniimo.
+// Fonte: https://aniimo.kr/pt-br/palace-finder (imagens públicas servidas pelo site).
 // Gerado a partir de data/sanctums.json
 window.SANCTUMS_DATA = {
   "baseUrl": "https://aniimo.kr/map/sanctums",
