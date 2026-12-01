@@ -1,0 +1,350 @@
+/* ============================================================
+   Aniimo-MAP — Overlay de mapa translúcido para o Roubo dos Ovos
+   ============================================================ */
+
+:root {
+  --bg: #0e1116;
+  --panel: #171b22;
+  --panel-2: #1e242e;
+  --line: #2a313c;
+  --text: #e8ecf2;
+  --muted: #9aa4b2;
+  --accent: #ffb340;
+  --accent-2: #4aa3ff;
+  --danger: #ff6b6b;
+  --ok: #4cd07d;
+  --radius: 12px;
+  --shadow: 0 10px 30px rgba(0, 0, 0, .45);
+}
+
+* { box-sizing: border-box; }
+
+html, body {
+  margin: 0;
+  padding: 0;
+  background: var(--bg);
+  color: var(--text);
+  font-family: "Segoe UI", system-ui, -apple-system, "Noto Sans", Roboto, sans-serif;
+  -webkit-font-smoothing: antialiased;
+}
+
+button {
+  font: inherit;
+  cursor: pointer;
+  border: 1px solid var(--line);
+  background: var(--panel-2);
+  color: var(--text);
+  border-radius: 8px;
+  padding: 8px 12px;
+  transition: background .15s, border-color .15s, transform .05s;
+}
+button:hover { background: #262d39; }
+button:active { transform: translateY(1px); }
+button.primary {
+  background: var(--accent);
+  color: #1a1205;
+  border-color: var(--accent);
+  font-weight: 600;
+}
+button.primary:hover { background: #ffc266; }
+button.ghost { background: transparent; }
+button.icon {
+  padding: 6px 10px;
+  font-size: 14px;
+  line-height: 1;
+}
+
+/* ---------- Página principal (galeria) ---------- */
+
+.page {
+  max-width: 1100px;
+  margin: 0 auto;
+  padding: 24px 20px 60px;
+}
+
+.page-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 18px;
+}
+.page-header h1 {
+  font-size: 22px;
+  margin: 0;
+  letter-spacing: .2px;
+}
+.page-header p {
+  margin: 0;
+  color: var(--muted);
+  font-size: 14px;
+  width: 100%;
+}
+.badge {
+  display: inline-block;
+  font-size: 12px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  color: var(--muted);
+  background: var(--panel);
+}
+.badge.ok { color: var(--ok); border-color: #2c5b3c; }
+
+.toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  align-items: center;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  padding: 12px;
+  margin-bottom: 18px;
+}
+.toolbar label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+  color: var(--muted);
+}
+.toolbar select, .toolbar input {
+  font: inherit;
+  background: var(--panel-2);
+  color: var(--text);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 7px 10px;
+  min-width: 130px;
+}
+.toolbar input[type="search"] { min-width: 200px; }
+.toolbar .spacer { flex: 1; }
+
+.grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(230px, 1fr));
+  gap: 14px;
+}
+
+.card {
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  transition: border-color .15s, transform .12s, box-shadow .15s;
+}
+.card:hover {
+  border-color: var(--accent);
+  transform: translateY(-2px);
+  box-shadow: var(--shadow);
+}
+.card-thumb {
+  position: relative;
+  aspect-ratio: 1 / 1;
+  background: repeating-conic-gradient(#1b2028 0% 25%, #171b22 0% 50%) 50% / 24px 24px;
+  cursor: pointer;
+  overflow: hidden;
+}
+.card-thumb img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  display: block;
+}
+.card-thumb .tier {
+  position: absolute;
+  top: 8px;
+  left: 8px;
+  font-size: 11px;
+  font-weight: 700;
+  padding: 3px 8px;
+  border-radius: 999px;
+  background: rgba(10, 12, 16, .75);
+  border: 1px solid var(--line);
+  backdrop-filter: blur(4px);
+}
+.tier.iniciante { color: var(--ok); border-color: #2c5b3c; }
+.tier.dificuldade { color: var(--accent); border-color: #5c4a1e; }
+.tier.caos { color: var(--danger); border-color: #5c2b2b; }
+.tier.nao_usado { color: var(--muted); }
+.card-body {
+  padding: 10px 12px 12px;
+}
+.card-body h3 {
+  margin: 0 0 4px;
+  font-size: 14px;
+}
+.card-body .meta {
+  font-size: 12px;
+  color: var(--muted);
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 8px;
+}
+.card-body .actions { display: flex; gap: 8px; }
+.card-body .actions button { flex: 1; padding: 7px 8px; font-size: 13px; }
+
+.empty {
+  text-align: center;
+  color: var(--muted);
+  padding: 40px 0;
+}
+
+/* ---------- Stage de overlay ---------- */
+
+#stage-root {
+  position: fixed;
+  inset: 0;
+  z-index: 9000;
+  display: none;
+}
+#stage-root.open { display: block; }
+
+/* fundo escuro opaco da tela de overlay (o mapa em si é translúcido) */
+.stage-backdrop {
+  position: absolute;
+  inset: 0;
+  background: rgba(6, 8, 12, .82);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.stage {
+  position: absolute;
+  background: transparent;
+  overflow: hidden;
+  border: 1px solid rgba(255, 255, 255, .14);
+  box-shadow: 0 0 0 1px rgba(0, 0, 0, .4), 0 14px 40px rgba(0, 0, 0, .5);
+  border-radius: 6px;
+  touch-action: none;
+  user-select: none;
+}
+.stage-canvas {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  opacity: 1;
+  will-change: transform, opacity;
+}
+.stage-canvas img {
+  max-width: 100%;
+  max-height: 100%;
+  object-fit: contain;
+  pointer-events: none;
+  user-select: none;
+  -webkit-user-drag: none;
+}
+
+/* barra de controles (arrasta para mover) */
+.stage-controls {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 8px;
+  background: linear-gradient(180deg, rgba(14, 17, 22, .95), rgba(14, 17, 22, .72));
+  border-bottom: 1px solid var(--line);
+  border-radius: 6px 6px 0 0;
+  transition: transform .2s ease, opacity .2s ease;
+  z-index: 5;
+}
+.stage-controls.hidden {
+  transform: translateY(-103%);
+  opacity: 0;
+  pointer-events: none;
+}
+.stage-controls .title {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--accent);
+  margin-right: 6px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 40vw;
+}
+.stage-controls .grp {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  padding: 0 4px;
+}
+.stage-controls .grp label {
+  font-size: 11px;
+  color: var(--muted);
+  white-space: nowrap;
+}
+.stage-controls input[type="range"] {
+  width: 110px;
+  accent-color: var(--accent);
+}
+.stage-controls .spacer { flex: 1; }
+
+/* área de arrasto invisível no topo (para mover quando a barra está escondida) */
+.stage-drag-strip {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 14px;
+  z-index: 4;
+  cursor: move;
+}
+
+/* canto de redimensionamento */
+.stage-resize {
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  width: 18px;
+  height: 18px;
+  cursor: nwse-resize;
+  z-index: 5;
+  background:
+    linear-gradient(135deg, transparent 50%, rgba(255, 255, 255, .35) 50%);
+  border-bottom-right-radius: 6px;
+}
+
+/* avisos */
+.stage-notice {
+  position: absolute;
+  left: 50%;
+  bottom: 18px;
+  transform: translateX(-50%);
+  background: rgba(14, 17, 22, .94);
+  border: 1px solid var(--line);
+  color: var(--text);
+  font-size: 13px;
+  padding: 8px 14px;
+  border-radius: 999px;
+  box-shadow: var(--shadow);
+  z-index: 6;
+  max-width: 90vw;
+  text-align: center;
+}
+.stage-notice.warn { border-color: #5c4a1e; color: var(--accent); }
+
+/* ---------- overlay.html standalone (transparente) ---------- */
+body.standalone {
+  background: transparent !important;
+  overflow: hidden;
+}
+body.standalone #stage-root {
+  inset: 0;
+}
+body.standalone .stage-backdrop { background: transparent; }
+
+@media (max-width: 640px) {
+  .stage-controls input[type="range"] { width: 70px; }
+  .stage-controls .title { max-width: 30vw; }
+}

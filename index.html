@@ -1,0 +1,51 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Aniimo-MAP — Overlay de mapa dos Santuários do Roubo dos Ovos</title>
+<link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+
+<div class="page">
+  <header class="page-header">
+    <h1>🗺️ Aniimo-MAP</h1>
+    <span class="badge">overlay translúcido</span>
+    <span class="badge ok">open source</span>
+    <p>
+      Mapa dos Santuários Aleatórios da Operação: Roubo dos Ovos de Aniimo, com overlay quase transparente
+      para usar sobre o jogo. Os mapas base são imagens públicas servidas pelo
+      <a href="https://aniimo.kr/pt-br/palace-finder" target="_blank" rel="noopener">aniimo.kr/pt-br/palace-finder</a>.
+    </p>
+  </header>
+
+  <div class="toolbar">
+    <label>Dificuldade
+      <select id="f-difficulty">
+        <option value="">Todos</option>
+        <option value="iniciante">Iniciante</option>
+        <option value="dificuldade">Difícil</option>
+        <option value="caos">Pesadelo/Caos</option>
+        <option value="nao_usado">Não usado</option>
+      </select>
+    </label>
+    <label>Busca
+      <input type="search" id="f-search" placeholder="#32, 20032, sanctum_32…">
+    </label>
+    <span class="spacer"></span>
+    <button id="btn-reset" class="ghost">Limpar filtros</button>
+  </div>
+
+  <div class="grid" id="grid"></div>
+  <div class="empty" id="empty" hidden>Nenhum Santuário corresponde aos filtros.</div>
+</div>
+
+<!-- stage de overlay -->
+<div id="stage-root"></div>
+
+<script src="js/sanctums.js"></script>
+<script src="js/overlay.js"></script>
+<script src="js/gallery.js"></script>
+</body>
+</html>
