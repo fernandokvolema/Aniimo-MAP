@@ -3,3 +3,5 @@ node_modules/
 *.log
 .DS_Store
 .venv-tools/
+__pycache__/
+*.pyc
