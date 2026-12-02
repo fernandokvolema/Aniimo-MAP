@@ -370,22 +370,28 @@
     }
 
     /* Ajusta o tamanho dos marcadores PROPORCIONAL ao tamanho do mapa,
-       para ficar adequado e visível em qualquer tela (1366x720, 2K, 4K)
-       ou qualquer tamanho da caixa do mapa. O mapa é quadrado 2048x2048;
-       os marcadores cabem bem em ~5.5% do lado do mapa. */
+       MENOR e com margem de borda, para TODOS caberem na tela sem cortar
+       e sem precisar rolar. Recalcula em qualquer resolução (1366, 2K, 4K).
+       Reposiciona os marcadores já existentes com a nova margem de borda. */
     _updateMarkerSize() {
       const w = this.stage.offsetWidth || 0;
       if (!w) return;
-      // 5.5% do lado do mapa, com limites para não ficar minúsculo nem enorme
-      const size = Math.max(22, Math.min(72, Math.round(w * 0.055)));
+      // 4% do lado do mapa, com limites — menor, para caber tudo na tela
+      const size = Math.max(18, Math.min(56, Math.round(w * 0.04)));
       this.stage.style.setProperty("--marker-size", size + "px");
+      // reposiciona os marcadores já renderizados com a nova margem de borda
+      this.layer.querySelectorAll(".marker").forEach(el => {
+        this._positionMarker(el, parseFloat(el.dataset.x), parseFloat(el.dataset.y));
+      });
     }
 
     _addMarkerEl(layer, icon, x, y, manual) {
       const el = document.createElement("div");
       el.className = "marker" + (manual ? " manual" : " exact");
-      el.style.left = x + "%";
-      el.style.top = y + "%";
+      // guarda a posição original (% do mapa) para o restrição de borda
+      el.dataset.x = x;
+      el.dataset.y = y;
+      this._positionMarker(el, x, y);
       // tamanho controlado pelo CSS via --marker-size (proporcional ao mapa)
       el.dataset.layer = layer;
       el.innerHTML = `<img src="${icon.img}" alt="${icon.label}" onerror="this.style.display='none';this.parentElement.classList.add('img-failed')">
@@ -398,6 +404,26 @@
         });
       }
       this.layer.appendChild(el);
+    }
+
+    /* Posiciona um marcador em % do mapa, RESTRINO para ele não sair pelas
+       bordas: o ícone é centralizado no ponto (translate -50%), então um ícone
+       em x=0% teria metade cortada. A margem é metade do tamanho do ícone
+       em % do mapa, de modo que TODO o ícone fica dentro do mapa. */
+    _positionMarker(el, x, y) {
+      const margin = this._markerMarginPct();
+      const cx = Math.max(margin, Math.min(100 - margin, x));
+      const cy = Math.max(margin, Math.min(100 - margin, y));
+      el.style.left = cx + "%";
+      el.style.top = cy + "%";
+    }
+
+    /* Margem de segurança em % do mapa = metade do ícone em % do lado do mapa */
+    _markerMarginPct() {
+      const w = this.stage.offsetWidth || 0;
+      if (!w) return 3;
+      const size = Math.max(20, Math.min(60, Math.round(w * 0.04)));
+      return ((size / 2) / w) * 100;
     }
 
     _removeMarker(marker) {
@@ -462,8 +488,9 @@
     _positionPlayer() {
       if (!this.playerPos) { this.playerEl.style.display = "none"; return; }
       this.playerEl.style.display = "block";
-      this.playerEl.style.left = this.playerPos.x + "%";
-      this.playerEl.style.top = this.playerPos.y + "%";
+      const m = this._markerMarginPct();
+      this.playerEl.style.left = Math.max(m, Math.min(100 - m, this.playerPos.x)) + "%";
+      this.playerEl.style.top = Math.max(m, Math.min(100 - m, this.playerPos.y)) + "%";
     }
     _setPosInfo(text) {
       this.root.querySelector("#ovPosInfo").textContent = text;
