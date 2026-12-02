@@ -129,5 +129,97 @@
     return { best, shortlist, confident };
   }
 
-  window.ANIIMO_MATCH = { identify, loadImage, getMapData };
+  /* converte ImageData (region) para cinza em tamanho COMPARE */
+  function regionToGray(data, w, h, size) {
+    const tmp = document.createElement("canvas");
+    tmp.width = w; tmp.height = h;
+    tmp.getContext("2d").putImageData(new ImageData(data, w, h), 0, 0);
+    return toGrayCanvas(tmp, size);
+  }
+
+  /* ---------- detecção AUTOMÁTICA do minimapa na tela compartilhada ----------
+     Percorre a tela em grade e, para cada região candidata, compara com os
+     32 mapas (NCC). Retorna o sanctum encontrado e o retângulo (em fração da
+     tela) onde o minimapa está. Así o app acha o minimapa sozinho, sem o
+     usuário arrastar caixa nem confirmar — igual ao MOANIIMO. */
+  async function detectMinimap(frameCanvas, sanctums) {
+    const ctx = frameCanvas.getContext("2d", { willReadFrequently: true });
+    const W = frameCanvas.width, H = frameCanvas.height;
+    if (!W || !H) return null;
+    const grid = 5;                 // 5x5 posições de busca
+    const sizes = [0.12, 0.20];     // frações da tela para o lado do minimapa
+    let best = null;
+
+    for (let gy = 0; gy < grid; gy++) {
+      for (let gx = 0; gx < grid; gx++) {
+        for (const frac of sizes) {
+          const cw = Math.round(Math.min(W, H) * frac);
+          const ch = cw;                               // minimapa quadrado
+          const cx = ((gx + 0.5) / grid) * W;
+          const cy = ((gy + 0.5) / grid) * H;
+          const sx = Math.max(0, Math.round(cx - cw / 2));
+          const sy = Math.max(0, Math.round(cy - ch / 2));
+          const sw = Math.min(cw, W - sx);
+          const sh = Math.min(ch, H - sy);
+          if (sw < 24 || sh < 24) continue;
+
+          const regionData = ctx.getImageData(sx, sy, sw, sh).data;
+          const capData = regionToGray(regionData, sw, sh, COMPARE);
+
+          for (const s of sanctums) {
+            try {
+              const m = await getMapData(s);
+              const score = ncc(capData, m.data, COMPARE);
+              if (!best || score > best.score) {
+                best = { id: s.id, score, sx, sy, sw, sh };
+              }
+            } catch (e) { /* mapa de referência não carregou */ }
+          }
+        }
+      }
+    }
+    if (!best || best.score <= 0) return null;
+    return {
+      id: best.id,
+      score: best.score,
+      rect: {
+        x: best.sx / W, y: best.sy / H,
+        w: best.sw / W, h: best.sh / H
+      }
+    };
+  }
+
+  /* Detecta a posição do jogador dentro do minimapa.
+     O marcador do jogador é normalmente um ponto brilhante e distinto do
+     fundo do mapa. Retorna {x, y} em % do minimapa, ou null se não achar. */
+  function trackPlayer(minimapCanvas) {
+    const ctx = minimapCanvas.getContext("2d", { willReadFrequently: true });
+    const W = minimapCanvas.width, H = minimapCanvas.height;
+    if (!W || !H) return null;
+    const data = ctx.getImageData(0, 0, W, H).data;
+
+    let max = 0, sum = 0, n = 0;
+    for (let i = 0; i < W * H; i++) {
+      const v = (data[i * 4] + data[i * 4 + 1] + data[i * 4 + 2]) / 3;
+      if (v > max) max = v;
+      sum += v; n++;
+    }
+    const avg = sum / n;
+    const thr = Math.max(avg + 55, max * 0.75);
+
+    let sx = 0, sy = 0, cnt = 0;
+    for (let y = 0; y < H; y++) {
+      for (let x = 0; x < W; x++) {
+        const i = (y * W + x) * 4;
+        const v = (data[i] + data[i + 1] + data[i + 2]) / 3;
+        if (v >= thr) { sx += x; sy += y; cnt++; }
+      }
+    }
+    if (cnt < 3) return null;
+    return { x: (sx / cnt / W) * 100, y: (sy / cnt / H) * 100 };
+  }
+
+  window.ANIIMO_MATCH = {
+    identify, detectMinimap, trackPlayer, loadImage, getMapData
+  };
 })();

@@ -112,7 +112,7 @@
 
           <div class="panel">
             <h3>Localização</h3>
-            <button id="ovLocate" class="primary small" style="width:100%">Capturar minimapa</button>
+            <button id="ovLocate" class="primary small" style="width:100%">Iniciar detecção automática</button>
             <button id="ovClearPos" class="small" style="width:100%;margin-top:6px">Limpar posição</button>
             <div id="ovPosInfo" style="color:var(--muted);font-size:11px;margin-top:6px"></div>
           </div>
@@ -199,8 +199,9 @@
       this.root.querySelector("#ovModeLarge").addEventListener("click", () => this._setMode("large"));
       this.root.querySelector("#ovModeSmall").addEventListener("click", () => this._setMode("small"));
 
-      // localização
-      this.root.querySelector("#ovLocate").addEventListener("click", () => this._startCapture());
+      // localização (detecção contínua automática — alterna iniciar/parar)
+      this._locateBtn = this.root.querySelector("#ovLocate");
+      this._locateBtn.addEventListener("click", () => this._startCapture());
       this.root.querySelector("#ovClearPos").addEventListener("click", () => {
         this.playerPos = null;
         this.playerEl.style.display = "none";
@@ -302,10 +303,10 @@
       this.root.querySelector("#ovTitle").textContent = "Identificação automática";
       this.root.querySelector("#ovSub").textContent =
         "Capture a minimapa — o app descobre qual Santuário você está.";
-      this._setStatus("Capture a minimapa para identificar");
+      this._setStatus("Compartilhe a tela para detectar");
       this._showHint(
-        "Clique em <b>Capturar minimapa</b>, arraste uma caixa sobre o minimapa do jogo " +
-        "e confirme. O app identifica sozinho o Santuário e abre o mapa correto."
+        "Clique em <b>Iniciar detecção automática</b>, compartilhe a tela do jogo e pronto. " +
+        "O app identifica sozinho o Santuário, abre o mapa e acompanha sua posição — nada mais a fazer."
       );
       this._setMode("large");
       this._centerStage();
@@ -496,81 +497,123 @@
       this.root.querySelector("#ovPosInfo").textContent = text;
     }
 
-    /* ---------------- leitura de localização (captura) ---------------- */
+    /* ---------------- leitura AUTOMÁTICA contínua (estilo MOANIIMO) ----------------
+       Compartilha a tela uma vez e o app lê o minimapa sozinho, em tempo
+       real: identifica o Sanctum ao entrar na dungeon, acompanha a posição
+       do jogador e troca de Sanctum automaticamente. Nenhuma caixa a arrastar
+       nem confirmação — tudo automático. */
     async _startCapture() {
       if (!navigator.mediaDevices || !navigator.mediaDevices.getDisplayMedia) {
-        this._setStatus("Captura não suportada neste navegador");
+        this._setStatus("Detecção contínua só no Chrome/Edge desktop");
         return;
       }
+      if (this._detecting) { this._stopDetect(); return; }   // alterna: para a detecção
       try {
         const stream = await navigator.mediaDevices.getDisplayMedia({ video: true, audio: false });
-        this._openCapture(stream);
+        this._detectStream = stream;
+        this._detectVideo = document.createElement("video");
+        this._detectVideo.srcObject = stream;
+        this._detectVideo.muted = true;
+        this._detectVideo.playsInline = true;
+        this._detectVideo.style.cssText = "position:fixed;width:16px;height:16px;opacity:0;pointer-events:none;z-index:-1";
+        document.body.appendChild(this._detectVideo);
+        await this._detectVideo.play();
+
+        this._detecting = true;
+        this._detectCanvas = document.createElement("canvas");
+        this._detectSanctumId = null;   // sanctum atual detectado
+        this._detectRect = null;        // retângulo do minimapa na tela (fração)
+        if (this._locateBtn) this._locateBtn.textContent = "Parar detecção";
+        this._setStatus("Detectando minimapa automaticamente…");
+        this._showHint("Compartilhando a tela. O app identifica sozinho o Sanctum e acompanha sua posição — nada mais a fazer.");
+        this._detectLoop();
+        // se o usuário para a tela compartilhada, para a detecção
+        stream.getVideoTracks()[0].addEventListener("ended", () => this._stopDetect());
       } catch (e) {
-        this._setStatus("Captura cancelada");
+        this._setStatus("Compartilhamento de tela cancelado");
       }
     }
 
-    _openCapture(stream) {
-      const ov = document.createElement("div");
-      ov.className = "capture-overlay open";
-      ov.innerHTML = `
-        <video id="capVideo" autoplay muted playsinline></video>
-        <div class="capture-hint">Arraste uma caixa sobre o <b>minimapa</b> do jogo. Em seguida clique em “Confirmar”.</div>
-        <div class="capture-box" id="capBox" style="display:none"></div>
-        <div class="capture-actions">
-          <button id="capCancel">Cancelar</button>
-          <button id="capConfirm" class="primary">Confirmar minimapa</button>
-        </div>`;
-      document.body.appendChild(ov);
-      const video = ov.querySelector("#capVideo");
-      video.srcObject = stream;
-      const box = ov.querySelector("#capBox");
+    /* loop contínuo: amostra frames da tela, detecta o minimapa e a posição */
+    async _detectLoop() {
+      if (!this._detecting) return;
+      const video = this._detectVideo;
+      const canvas = this._detectCanvas;
+      const sanctums = (window.SANCTUMS_DATA && window.SANCTUMS_DATA.sanctums) || [];
 
-      let drag = null;
-      ov.addEventListener("mousedown", e => {
-        if (e.target.closest(".capture-actions") || e.target.closest(".capture-hint")) return;
-        const r = video.getBoundingClientRect();
-        drag = { x0: e.clientX - r.left, y0: e.clientY - r.top, x1: e.clientX - r.left, y1: e.clientY - r.top };
-        box.style.display = "block";
-        box.style.left = drag.x0 + "px"; box.style.top = drag.y0 + "px";
-        box.style.width = "0px"; box.style.height = "0px";
-      });
-      window.addEventListener("mousemove", e => {
-        if (!drag) return;
-        const r = video.getBoundingClientRect();
-        drag.x1 = e.clientX - r.left; drag.y1 = e.clientY - r.top;
-        const x = Math.min(drag.x0, drag.x1), y = Math.min(drag.y0, drag.y1);
-        const w = Math.abs(drag.x1 - drag.x0), h = Math.abs(drag.y1 - drag.y0);
-        box.style.left = x + "px"; box.style.top = y + "px";
-        box.style.width = w + "px"; box.style.height = h + "px";
-      });
-      window.addEventListener("mouseup", () => { drag = null; });
+      // só detecta o sanctum com essa frequência (não a cada frame — pesado)
+      let lastDetect = 0;
+      try {
+        while (this._detecting && video.readyState >= 2) {
+          const now = performance.now();
+          canvas.width = video.videoWidth;
+          canvas.height = video.videoHeight;
+          const ctx = canvas.getContext("2d", { willReadFrequently: true });
+          ctx.drawImage(video, 0, 0);
 
-      const cleanup = () => {
-        stream.getTracks().forEach(t => t.stop());
-        ov.remove();
-      };
-      ov.querySelector("#capCancel").addEventListener("click", cleanup);
-      ov.querySelector("#capConfirm").addEventListener("click", () => {
-        if (!drag) { cleanup(); return; }
-        const r = video.getBoundingClientRect();
-        const x = Math.min(drag.x0, drag.x1), y = Math.min(drag.y0, drag.y1);
-        const w = Math.abs(drag.x1 - drag.x0), h = Math.abs(drag.y1 - drag.y0);
-        if (w < 20 || h < 20) { cleanup(); return; }
-        // extrai o crop do minimapa para um canvas (vídeo é mesma origem → pode ler)
-        try {
-          const canvas = document.createElement("canvas");
-          canvas.width = Math.round(w); canvas.height = Math.round(h);
-          const ctx = canvas.getContext("2d");
-          ctx.drawImage(video, x, y, w, h, 0, 0, canvas.width, canvas.height);
-          const dataUrl = canvas.toDataURL("image/png");
-          cleanup();
-          this._matchMinimap(dataUrl);
-        } catch (err) {
-          cleanup();
-          this._setStatus("Não foi possível ler a captura (tamper de segurança)");
+          // (a) detecção do Sanctum — espaçada, só quando mudou ou não tem ainda
+          if ((!this._detectSanctumId || now - lastDetect > 2500) && now - lastDetect > 2500) {
+            lastDetect = now;
+            try {
+              const det = await window.ANIIMO_MATCH.detectMinimap(canvas, sanctums);
+              if (det && det.score > 0.4) {
+                if (det.id !== this._detectSanctumId) {
+                  this._detectSanctumId = det.id;
+                  this._detectRect = det.rect;
+                  const s = sanctums.find(x => x.id === det.id);
+                  if (s) {
+                    this.open(s);
+                    this._setStatus("Santuário #" + det.id + " detectado", true);
+                    this._showHint("Santuário <b>#" + det.id + "</b> identificado automaticamente. " +
+                      "Acompanhando sua posição no mapa.");
+                  }
+                }
+              }
+            } catch (e) { /* erro de leitura — ignora e segue */ }
+          }
+
+          // (b) acompanha a posição do jogador no minimapa — a cada frame leve
+          if (this._detectSanctumId && this._detectRect) {
+            try {
+              const rect = this._detectRect;
+              const mw = Math.max(40, Math.round(rect.w * canvas.width));
+              const mh = Math.max(40, Math.round(rect.h * canvas.height));
+              const mx = Math.round(rect.x * canvas.width);
+              const my = Math.round(rect.y * canvas.height);
+              const mc = document.createElement("canvas");
+              mc.width = mw; mc.height = mh;
+              mc.getContext("2d", { willReadFrequently: true })
+                .drawImage(canvas, mx, my, mw, mh, 0, 0);
+              const pos = window.ANIIMO_MATCH.trackPlayer(mc);
+              if (pos) {
+                this.playerPos = { x: pos.x, y: pos.y };
+                this._positionPlayer();
+                this._setPosInfo("Santuário #" + this._detectSanctumId +
+                  " · sua posição: " + Math.round(pos.x) + "%, " + Math.round(pos.y) + "%");
+              }
+            } catch (e) { /* ignora erro de leitura do minimapa */ }
+          }
+
+          // pausa leve para não saturar
+          await new Promise(r => setTimeout(r, 120));
         }
-      });
+      } finally {
+        this._detecting = false;
+      }
+    }
+
+    _stopDetect() {
+      this._detecting = false;
+      if (this._detectStream) {
+        this._detectStream.getTracks().forEach(t => t.stop());
+        this._detectStream = null;
+      }
+      if (this._detectVideo) { this._detectVideo.remove(); this._detectVideo = null; }
+      this._detectSanctumId = null;
+      this._detectRect = null;
+      if (this._locateBtn) this._locateBtn.textContent = "Iniciar detecção automática";
+      this._setStatus("Detecção parada");
+      this._hideHint();
     }
 
     /* converte o crop do minimapa e IDENTIFICA AUTOMATICAMENTE qual sanctum é.
