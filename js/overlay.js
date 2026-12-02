@@ -67,10 +67,16 @@
       this.playerHeading = null;  // seta ▶ gira p/ onde você está indo
       this._downXY = null;        // distingue clique de arrasto no palco
 
-      // estabilidade da detecção (o resultado precisa aparecer2x seguidas)
-      this._detStreakId = null;
-      this._detStreakN = 0;
-      this._lastSearchStatus = 0;
+    // estabilidade da detecção (o resultado precisa aparecer2x seguidas)
+    this._detStreakId = null;
+    this._detStreakN = 0;
+    this._lastSearchStatus = 0;
+
+    // rastreio de posição: mapa (M) vs minimapa do canto superior esquerdo
+    this._lastBigConfident = 0; // ts da última passada confiante da tela M
+    this._terrScale = null;     // escala do minimapa p/ o ref (match terreno)
+    this._lastTerrain = 0;      // ts do último match de terreno
+    this._posSource = null;     // de onde veio a última posição
 
       // detecção contínua automática
       this._detecting = false;
@@ -343,11 +349,14 @@
 
     /* ---------------- abertura / fechamento ---------------- */
     /* carrega a imagem do mapa com cadeia de fallback:
+       LOCAL (maps/, mesmo domínio — rápido e sempre disponível) →
        direto (aniimo.kr) → proxy weserv → espelho wsrv. Se um falhar,
        o próximo entra — a arte nunca fica em branco por causa de1 fonte. */
-    _setMapImg(url) {
+    _setMapImg(sanctum) {
+      const url = sanctum.url;
       const b = String(url).replace(/^https?:\/\//, "");
       const chain = [
+        "maps/" + sanctum.map,   // local (repo) — primeira escolha
         url,
         "https://images.weserv.nl/?url=" + b + "&w=1024",
         "https://wsrv.nl/?url=" + b + "&w=1024"
@@ -379,7 +388,14 @@
       this.root.classList.add("open");
       const ph = this.root.querySelector("#ovPh");
       if (ph) ph.hidden = true;
-      this._setMapImg(sanctum.url);
+      this._setMapImg(sanctum);
+      // mapa novo → estado de rastreio antigo não serve
+      this.playerPos = null;
+      this.playerHeading = null;
+      this._terrScale = null;
+      this._lastBigConfident = 0;
+      this._lastTerrain = 0;
+      this._positionPlayer();
       this.root.querySelector("#ovTitle").textContent = sanctum.title;
       const tier = (window.ANIIMO_TIERS || {})[sanctum.difficulty];
       this.root.querySelector("#ovSub").textContent =
@@ -418,11 +434,12 @@
       // detecção eles já estão prontos e o reconhecimento fica rápido.
       this._startPreload();
       this._showHint(
-        "1) Jogo em <b>janela ou tela cheia sem bordas</b> (evita o flutuante ficar atrás). " +
-        "2) Clique em <b>Iniciar detecção automática</b> e compartilhe a tela — o app acha o " +
-        "Santuário sozinho em ~1–2s. 3) Depois clique em <b>🗗 Mapa flutuante</b> para abrir " +
-        "o mapa por cima do jogo. Clique no mapa para marcar onde você está; a seta acompanha " +
-        "sua posição e direção."
+        "1) Jogo em <b>janela ou tela cheia sem bordas</b>. " +
+        "2) <b>Iniciar detecção automática</b> → compartilhe a tela. " +
+        "3) <b>Abra o mapa do jogo (M) uma vez</b> — é ali que o app identifica o Santuário " +
+        "(pode fechar em seguida: a posição continua pelo minimapa do canto superior esquerdo). " +
+        "4) <b>🗗 Mapa flutuante</b> abre o mapa por cima do jogo. " +
+        "Sem M? Clique no mapa para marcar onde você está — o app prende no ponto exato."
       );
       this._setMode("large");
       this._centerStage();
@@ -607,13 +624,13 @@
         this._renderMarkers();
         this._setStatus(`Marcador ${ICONS[this.calibType].label} adicionado`);
       } else {
-        // clique simples = "é aqui que eu tô" — o rastreio depois PRENDE no
-        // marcador vermelho por perto e acompanha (estilo MOANIIMO: toque
-        // mais ou menos, ele acha o ponto exato sozinho).
-        this.playerPos = { x, y };
+        // clique simples = "é aqui que eu tô" — vira âncora: o match de
+        // terreno do minimapa prende no ponto exato a partir dele
+        // (estilo MOANIIMO: toque mais ou menos, ele acha sozinho).
+        this.playerPos = null;          // sem delta → não inventa direção
         this.playerHeading = null;
-        this._positionPlayer();
-        this._setPosInfo(`Sua posição: ${Math.round(x)}%, ${Math.round(y)}% — o rastreio ajusta sozinho`);
+        this._terrScale = null;         // reancora a escala do minimapa
+        this._setPlayerPos(x, y, "clique");
       }
     }
 
@@ -716,52 +733,45 @@
 
           // (a) detecção do Sanctum — a cada700ms (rápido) + confirmação2x
           // seguidas dentro de _handleDetect (estabilidade mata falso positivo).
+          // Com o frame em mãos, o _handleDetect também captura a seta do
+          // jogador na tela do mapa (M) = posição absoluta.
           if (now - lastDetect > 700) {
             lastDetect = now;
             try {
               const det = await window.ANIIMO_MATCH.detectMinimap(canvas, sanctums);
-              this._handleDetect(det, sanctums);
+              this._handleDetect(det, sanctums, canvas);
             } catch (e) { /* erro de leitura — ignora e segue */ }
           }
 
-          // (b) acompanha a posição E a direção do jogador no minimapa
-          if (this._detectSanctumId && this._detectRect) {
-            try {
-              const rect = this._detectRect;
-              const mw = Math.max(40, Math.round(rect.w * canvas.width));
-              const mh = Math.max(40, Math.round(rect.h * canvas.height));
-              const mx = Math.round(rect.x * canvas.width);
-              const my = Math.round(rect.y * canvas.height);
-              const mc = document.createElement("canvas");
-              mc.width = mw; mc.height = mh;
-              mc.getContext("2d", { willReadFrequently: true })
-                .drawImage(canvas, mx, my, mw, mh, 0, 0);
-              // prev = última posição → trava no marcador perto dele
-              const pos = window.ANIIMO_MATCH.trackPlayer(mc, this.playerPos);
-              if (pos && pos.n >= 3) {
-                const prev = this.playerPos;
-                if (prev) {
-                  const dx = pos.x - prev.x, dy = pos.y - prev.y;
-                  if (dx * dx + dy * dy > 0.16) { // moveu >0,4% do minimapa
-                    const ang = Math.atan2(dy, dx) * 180 / Math.PI;
-                    if (this.playerHeading == null) this.playerHeading = ang;
-                    else {
-                      let d = ang - this.playerHeading;
-                      while (d > 180) d -= 360;
-                      while (d < -180) d += 360;
-                      this.playerHeading += d * 0.35; // suaviza o giro
-                    }
+          // (b) posição via MINIMAPA do canto superior esquerdo (M fechado):
+          // match de terreno contra o mapa, com âncora na última posição.
+          if (this._detectSanctumId && this.sanctum && this.playerPos &&
+              now - this._lastTerrain > 800) {
+            const mOpen = this._lastBigConfident && (now - this._lastBigConfident < 1500);
+            if (!mOpen) {
+              this._lastTerrain = now;
+              try {
+                const ex = window.ANIIMO_MATCH.extractMinimap(canvas);
+                if (ex) {
+                  const REF = window.ANIIMO_MATCH.REF;
+                  // race c/ timeout: rede lenta nunca trava o loop de detecção
+                  const ref = await Promise.race([
+                    window.ANIIMO_MATCH.getRefGray(this.sanctum),
+                    new Promise(r => setTimeout(() => r(null), 8000))
+                  ]);
+                  if (!ref) throw new Error("ref não carregou");
+                  const m = window.ANIIMO_MATCH.matchTerrain(
+                    ref, REF, ex.gray, ex.T, ex.mask,
+                    { x: (this.playerPos.x / 100) * REF,
+                      y: (this.playerPos.y / 100) * REF },
+                    this._terrScale);
+                  if (m) {
+                    this._terrScale = m.scale;
+                    this._setPlayerPos((m.x / REF) * 100, (m.y / REF) * 100, "minimapa");
                   }
                 }
-                this.playerPos = { x: pos.x, y: pos.y };
-                this._positionPlayer();
-                this._setPosInfo("Santuário #" + this._detectSanctumId +
-                  " · posição " + Math.round(pos.x) + "%, " + Math.round(pos.y) + "%" +
-                  (this.playerHeading != null
-                    ? " · " + this._dirWord(this.playerHeading)
-                    : ""));
-              }
-            } catch (e) { /* ignora erro de leitura do minimapa */ }
+              } catch (e) { /* ignora erro de leitura */ }
+            }
           }
 
           // pausa leve para não saturar (no relógio da janela flutuante, se aberta)
@@ -776,7 +786,7 @@
        REGRA DE OURO: o mesmo id confiável precisa aparecer2x seguidas para
        abrir (2 passes ≈0,7–1,4s — rápido e estável). Enquanto isso mostra
        progresso real: "Procurando… melhor #35 0.63 (12/32 mapas)". */
-    _handleDetect(det, sanctums) {
+    _handleDetect(det, sanctums, canvas) {
       if (!det) return;
       if (!this._detectSanctumId) {
         const now = Date.now();
@@ -800,22 +810,72 @@
       else { this._detStreakId = det.id; this._detStreakN = 1; }
 
       if (det.id === this._detectSanctumId) {
-        if (det.rect) this._detectRect = det.rect; // segue o retângulo do minimapa
-        return; // já aberto
+        if (det.rect) this._detectRect = det.rect; // segue o retângulo do mapa
+      } else {
+        if (this._detStreakN < 2) return; // confirmação:2x seguidas
+        const s = (sanctums || []).find(x => x.id === det.id);
+        if (!s) return;
+        this._detectSanctumId = det.id;
+        this._detectRect = det.rect;
+        this.open(s);
+        this._setStatus("Santuário #" + det.id + " detectado", true);
+        this._showHint("Santuário <b>#" + det.id + "</b> identificado automaticamente. " +
+          "Acompanhando sua posição e direção." +
+          (this._floatOpen()
+            ? ""
+            : " Clique em <b>🗗 Mapa flutuante</b> para ver por cima do jogo."));
       }
-      if (this._detStreakN < 2) return; // confirmação:2x seguidas
 
-      const s = (sanctums || []).find(x => x.id === det.id);
-      if (!s) return;
-      this._detectSanctumId = det.id;
-      this._detectRect = det.rect;
-      this.open(s);
-      this._setStatus("Santuário #" + det.id + " detectado", true);
-      this._showHint("Santuário <b>#" + det.id + "</b> identificado automaticamente. " +
-        "Acompanhando sua posição e direção no mapa." +
-        (this._floatOpen()
-          ? ""
-          : " Clique em <b>🗗 Mapa flutuante</b> para ver por cima do jogo."));
+      // MAPA (M) ABERTO AGORA — passada confiante = a tela mostra o plano.
+      // A seta amarela do jogador DENTRO do retângulo = posição absoluta.
+      if (canvas && this._detectRect) {
+        this._lastBigConfident = Date.now();
+        try {
+          const rect = this._detectRect;
+          const W = canvas.width, H = canvas.height;
+          const rw = Math.max(8, Math.round(rect.w * W));
+          const rh = Math.max(8, Math.round(rect.h * H));
+          const rx = Math.round(rect.x * W), ry = Math.round(rect.y * H);
+          if (rx >= 0 && ry >= 0 && rx + rw <= W && ry + rh <= H) {
+            const ctx = canvas.getContext("2d", { willReadFrequently: true });
+            const imgd = ctx.getImageData(rx, ry, rw, rh);
+            // sem fallback de brilho: no mapa só vale a seta (amarela/vermelha)
+            const p = window.ANIIMO_MATCH.trackPlayerCore(imgd.data, rw, rh, null, false);
+            if (p && p.n >= 4) {
+              this._setPlayerPos(
+                rect.x + (p.x / 100) * rect.w,
+                rect.y + (p.y / 100) * rect.h,
+                "mapa (M)");
+            }
+          }
+        } catch (e) { /* sem leitura — ignora */ }
+      }
+    }
+
+    /* define a posição do jogador: deriva a DIREÇÃO pelo movimento,
+       renderiza a seta rotacionada e atualiza o painel com a fonte. */
+    _setPlayerPos(x, y, source) {
+      const prev = this.playerPos;
+      if (prev) {
+        const dx = x - prev.x, dy = y - prev.y;
+        if (dx * dx + dy * dy > 0.16) { // moveu >0,4% do mapa
+          const ang = Math.atan2(dy, dx) * 180 / Math.PI;
+          if (this.playerHeading == null) this.playerHeading = ang;
+          else {
+            let d = ang - this.playerHeading;
+            while (d > 180) d -= 360;
+            while (d < -180) d += 360;
+            this.playerHeading += d * 0.35; // suaviza o giro
+          }
+        }
+      }
+      this.playerPos = { x, y };
+      if (source) this._posSource = source;
+      this._positionPlayer();
+      this._setPosInfo("Santuário #" + this._detectSanctumId +
+        " · posição " + Math.round(x) + "%, " + Math.round(y) + "%" +
+        (this._posSource ? " · via " + this._posSource : "") +
+        (this.playerHeading != null ? " · " + this._dirWord(this.playerHeading) : ""));
     }
 
     /* direção do movimento em palavras (0°=leste, y p/ baixo=sul) */
