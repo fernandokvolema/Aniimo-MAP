@@ -16,7 +16,7 @@
   const ICONS = window.ANIIMO_ICONS || {};
   const STORE_KEY = "aniimo_overlay_markers_v1";
 
-  /* ---------- armazenamento de marcadores calibrados ---------- */
+  /* ---------- armazenamento de marcadores calibrados (ajustes manuais) ---------- */
   function loadMarkers() {
     try { return JSON.parse(localStorage.getItem(STORE_KEY) || "{}"); }
     catch (e) { return {}; }
@@ -27,6 +27,14 @@
   function getSanctumMarkers(id) {
     const all = loadMarkers();
     return all[id] || [];
+  }
+
+  /* ---------- posições EXATAS extraídas do jogo (pmdata.bin) ---------- */
+  const EXACT = window.ANIIMO_ICON_POSITIONS || { sanctums: {} };
+  function getExactMarkers(id) {
+    const s = EXACT.sanctums[String(id)];
+    if (!s) return null;
+    return s;
   }
 
   /* ---------- classe principal ---------- */
@@ -288,25 +296,52 @@
     _renderMarkers() {
       this.layer.innerHTML = "";
       if (!this.sanctum || !this.sanctum.id) return;
-      const markers = getSanctumMarkers(this.sanctum.id);
-      markers.forEach(m => {
+
+      // 1. posições EXATAS do jogo (pmdata.bin) — source of truth
+      const exact = getExactMarkers(this.sanctum.id);
+      if (exact) {
+        for (const [layer, arr] of Object.entries(exact.markers)) {
+          if (!this.layers[layer]) continue;
+          const icon = ICONS[layer];
+          if (!icon) continue;
+          arr.forEach(m => this._addMarkerEl(layer, icon, m.x, m.y, false));
+        }
+        // marcadores calibrados manualmente (só ajustes do usuário)
+        getSanctumMarkers(this.sanctum.id).forEach(m => {
+          if (!this.layers[m.type]) return;
+          const icon = ICONS[m.type];
+          if (!icon) return;
+          this._addMarkerEl(m.type, icon, m.x, m.y, true);
+        });
+        return;
+      }
+
+      // 2. fallback: só calibração manual (sanctum sem dados exatos)
+      getSanctumMarkers(this.sanctum.id).forEach(m => {
         if (!this.layers[m.type]) return;
         const icon = ICONS[m.type];
         if (!icon) return;
-        const el = document.createElement("div");
-        el.className = "marker";
-        el.style.left = m.x + "%";
-        el.style.top = m.y + "%";
-        el.style.width = (m.size || 40) + "px";
-        el.style.height = (m.size || 40) + "px";
-        el.innerHTML = `<img src="${icon.img}" alt="${icon.label}" onerror="this.style.visibility='hidden'">
-                         <span class="tip">${icon.label}</span>`;
+        this._addMarkerEl(m.type, icon, m.x, m.y, true);
+      });
+    }
+
+    _addMarkerEl(layer, icon, x, y, manual) {
+      const el = document.createElement("div");
+      el.className = "marker" + (manual ? " manual" : " exact");
+      el.style.left = x + "%";
+      el.style.top = y + "%";
+      const size = 40;
+      el.style.width = size + "px";
+      el.style.height = size + "px";
+      el.innerHTML = `<img src="${icon.img}" alt="${icon.label}" onerror="this.style.visibility='hidden'">
+                       <span class="tip">${icon.label}</span>`;
+      if (manual) {
         el.addEventListener("contextmenu", e => {
           e.preventDefault();
-          this._removeMarker(m);
+          this._removeMarker({ x, y, type: layer });
         });
-        this.layer.appendChild(el);
-      });
+      }
+      this.layer.appendChild(el);
     }
 
     _removeMarker(marker) {
