@@ -333,7 +333,10 @@
       const size = 40;
       el.style.width = size + "px";
       el.style.height = size + "px";
-      el.innerHTML = `<img src="${icon.img}" alt="${icon.label}" onerror="this.style.visibility='hidden'">
+      // cor de fallback por tipo (aparece se a imagem falhar)
+      el.dataset.layer = layer;
+      el.innerHTML = `<img src="${icon.img}" alt="${icon.label}" onerror="this.style.display='none';this.parentElement.classList.add('img-failed')">
+                       <span class="dot-fallback">${icon.label.slice(0, 1)}</span>
                        <span class="tip">${icon.label}</span>`;
       if (manual) {
         el.addEventListener("contextmenu", e => {
@@ -490,44 +493,35 @@
       });
     }
 
-    /* converte o crop do minimapa e pede ao usuário para escolher o Santuário.
-       Mesma ideia do palace-finder: reconhecer qual mapa você está pelo minimapa. */
-    _matchMinimap(dataUrl) {
-      const ov = document.createElement("div");
-      ov.className = "capture-overlay open";
-      ov.style.background = "rgba(15,17,23,.92)";
-      ov.innerHTML = `
-        <div style="position:absolute;inset:0;display:grid;place-items:center;padding:24px">
-          <div style="max-width:520px;width:100%">
-            <h2 style="margin:0 0 4px">Minimapa capturado</h2>
-            <p style="color:var(--muted);margin:0 0 16px;font-size:14px">
-              Clique no Santuário que corresponde ao minimapa que você capturou.
-              O overlay abrirá com o mapa e você alinha a sua posição.</p>
-            <img id="mmImg" src="${dataUrl}" style="max-width:100%;border:1px solid var(--line);border-radius:8px;margin-bottom:16px;display:block">
-            <div id="mmGrid" style="display:grid;grid-template-columns:repeat(auto-fill,minmax(96px,1fr));gap:10px;max-height:300px;overflow:auto"></div>
-            <div style="display:flex;gap:10px;margin-top:16px;justify-content:center">
-              <button id="mmCancel">Cancelar</button>
-            </div>
-          </div>
-        </div>`;
-      document.body.appendChild(ov);
-
-      const grid = ov.querySelector("#mmGrid");
+    /* converte o crop do minimapa e IDENTIFICA AUTOMATICAMENTE qual sanctum é.
+       Mesma ideia do palace-finder: reconhecer qual mapa você está pelo minimapa,
+       sem precisar escolher manualmente. */
+    async _matchMinimap(dataUrl) {
+      this._setStatus("Identificando o mapa…");
       const sanctums = (window.SANCTUMS_DATA && window.SANCTUMS_DATA.sanctums) || [];
-      sanctums.forEach(s => {
-        const c = document.createElement("div");
-        c.style.cssText = "cursor:pointer;text-align:center;background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:6px";
-        c.innerHTML = `<img src="${s.url}" style="width:100%;aspect-ratio:1;object-fit:contain;border-radius:4px;background:#0b0d13">
-                        <div style="font-size:12px;margin-top:4px">#${s.id}</div>`;
-        c.addEventListener("click", () => {
-          ov.remove();
-          this.open(s);
-          this._setStatus("Santuário identificado pelo minimapa", true);
-          this._showHint("Alinho o overlay sobre o minimapa e clique com <b>Alt</b> no mapa para marcar sua posição.");
-        });
-        grid.appendChild(c);
-      });
-      ov.querySelector("#mmCancel").addEventListener("click", () => ov.remove());
+      let result;
+      try {
+        result = await window.ANIIMO_MATCH.identify(dataUrl, sanctums);
+      } catch (e) {
+        this._setStatus("Falha na identificação: " + e.message);
+        return;
+      }
+
+      const bestSanctum = sanctums.find(s => s.id === result.best.id);
+      if (bestSanctum) {
+        this.open(bestSanctum);
+        if (result.confident) {
+          this._setStatus("Mapa identificado: Santuário #" + bestSanctum.id, true);
+          this._showHint("Santuário <b>#" + bestSanctum.id + "</b> identificado automaticamente. " +
+            "Alinho o overlay sobre o jogo. Clique com <b>Alt</b> no mapa para marcar sua posição.");
+        } else {
+          this._setStatus("Mapa mais provável: Santuário #" + bestSanctum.id, true);
+          this._showHint("Identificou <b>Santuário #" + bestSanctum.id + "</b> (pouca exploração). " +
+            "Confira se está certo; você pode reabrir a captura para outro.");
+        }
+      } else {
+        this._setStatus("Não conseguiu identificar o mapa");
+      }
     }
 
     /* ---------------- flutuar sobre o jogo (Document PiP) ---------------- */

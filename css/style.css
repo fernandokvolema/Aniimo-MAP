@@ -191,6 +191,32 @@ button.active {
   border-radius: 50%;
   pointer-events: none;
 }
+/* fallback visível por tipo — aparece quando a imagem do ícone falha */
+.stage .marker .dot-fallback {
+  position: absolute;
+  inset: 6px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  font-size: 13px;
+  font-weight: 800;
+  color: #10131a;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity .2s;
+}
+.stage .marker:has(> img:not([src])) .dot-fallback,
+.stage .marker.img-failed .dot-fallback { opacity: 1; }
+.stage .marker img { transition: opacity .2s; }
+.stage .marker.img-failed img { opacity: 0; }
+/* cores por camada (fallback) */
+.stage .marker[data-layer="bau"] .dot-fallback { background: #ffd54a; }
+.stage .marker[data-layer="ovo"] .dot-fallback { background: #7ee081; }
+.stage .marker[data-layer="chave"] .dot-fallback { background: #ffb347; }
+.stage .marker[data-layer="porta_principal"] .dot-fallback { background: #6ad1ff; }
+.stage .marker[data-layer="porta_secundaria"] .dot-fallback { background: #b58cff; }
+.stage .marker[data-layer="desafio"] .dot-fallback { background: #ff7e9e; }
+.stage .marker[data-layer="boss"] .dot-fallback { background: #ff5c5c; }
 .stage .marker .tip {
   position: absolute;
   bottom: 100%;

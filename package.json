@@ -1,0 +1,20 @@
+{
+  "name": "aniimo-map",
+  "version": "1.0.0",
+  "description": "Projeto **open source** e **próprio** de overlay de mapa para a **Operação: Roubo dos Ovos** do jogo **Aniimo**. Aproveita os mapas dos Santuários Aleatórios e monta um overlay **quase transparente** que fica sobre o jogo, mostrando **baús, ovos, chaves, portas, salas de desafio e bosses** — com leitura da sua localização, igual ao site [aniimo.kr/pt-br/palace-finder](https://aniimo.kr/pt-br/palace-finder).",
+  "main": "index.js",
+  "scripts": {
+    "test": "echo \"Error: no test specified\" && exit 1"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/fernandokvolema/Aniimo-MAP.git"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "bugs": {
+    "url": "https://github.com/fernandokvolema/Aniimo-MAP/issues"
+  },
+  "homepage": "https://github.com/fernandokvolema/Aniimo-MAP#readme"
+}
