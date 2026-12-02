@@ -176,8 +176,10 @@
       // sliders
       const op = this.root.querySelector("#ovOpacity");
       op.addEventListener("input", () => {
+        // controla a TRANSPARENCIA DO MAPA (não do stage) — assim o mapa
+        // fica enxergado e os marcadores permanecem nítidos sobre o jogo
         this.opacity = op.value / 100;
-        this.stage.style.opacity = this.opacity;
+        this.mapImg.style.opacity = this.opacity;
         this.root.querySelector("#ovOpacityVal").textContent = op.value;
       });
       const zo = this.root.querySelector("#ovZoom");
@@ -234,6 +236,14 @@
         `scale(${this.zoom}) rotate(${this.rotation}deg)`;
     }
 
+    /* centraliza o mapa na viewport (coordenadas de viewport, não da janela) */
+    _centerStage() {
+      const w = this.stage.offsetWidth || 640;
+      const h = this.stage.offsetHeight || 640;
+      this.stage.style.left = Math.round((window.innerWidth - w) / 2) + "px";
+      this.stage.style.top = Math.round((window.innerHeight - h) / 2) + "px";
+    }
+
     _adjustZoom(delta) {
       this.zoom = Math.min(2, Math.max(0.5, this.zoom + delta));
       const z = this.root.querySelector("#ovZoom");
@@ -265,12 +275,13 @@
       this._setStatus("Overlay aberto");
       this._renderMarkers();
       this._setMode("large");
+      this._centerStage();
       // reseta controles
-      this.root.querySelector("#ovOpacity").value = 55;
+      this.root.querySelector("#ovOpacity").value = 60;
       this.root.querySelector("#ovZoom").value = 100;
       this.root.querySelector("#ovRot").value = 0;
-      this.opacity = 0.55; this.zoom = 1; this.rotation = 0;
-      this.stage.style.opacity = 0.55;
+      this.opacity = 0.6; this.zoom = 1; this.rotation = 0;
+      this.mapImg.style.opacity = 0.6;
       this._applyTransform();
     }
 
@@ -292,11 +303,12 @@
         "e confirme. O app identifica sozinho o Santuário e abre o mapa correto."
       );
       this._setMode("large");
-      this.root.querySelector("#ovOpacity").value = 55;
+      this._centerStage();
+      this.root.querySelector("#ovOpacity").value = 60;
       this.root.querySelector("#ovZoom").value = 100;
       this.root.querySelector("#ovRot").value = 0;
-      this.opacity = 0.55; this.zoom = 1; this.rotation = 0;
-      this.stage.style.opacity = 0.55;
+      this.opacity = 0.6; this.zoom = 1; this.rotation = 0;
+      this.mapImg.style.opacity = 0.6;
       this._applyTransform();
     }
 
@@ -550,15 +562,22 @@
       }
     }
 
-    /* ---------------- flutuar sobre o jogo (Document PiP) ---------------- */
+    /* ---------------- flutuar sobre o jogo (Document PiP) ----------------
+       Abre uma janela flutuante do navegador contendo SÓ o mapa transparente,
+       que você arrasta com o mouse para qualquer monitor — inclusive o
+       monitor onde o jogo está. A janela flutua acima do jogo. */
     async _floatOnGame() {
       if (!document.documentElement.requestPictureInPicture) {
-        this._setStatus("Document PiP só no Chrome/Edge desktop");
+        this._setStatus("Flutuar só no Chrome/Edge desktop (Document PiP)");
         return;
       }
+      // esconde tudo menos o mapa → a janela flutuante mostra só o mapa
+      document.body.classList.add("floating");
+      this._centerStage();
       try {
         await document.documentElement.requestPictureInPicture();
       } catch (e) {
+        document.body.classList.remove("floating");
         this._setStatus("Não foi possível flutuar");
       }
     }

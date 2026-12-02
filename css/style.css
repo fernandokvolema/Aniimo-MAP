@@ -153,6 +153,13 @@ button.active {
 }
 .stage-root.open { display: block; }
 
+/* quando flutuando (Document PiP), esconde o resto — aparece só o mapa */
+body.floating .topbar,
+body.floating .gallery-wrap,
+body.floating .toolbar,
+body.floating .hint,
+body.floating .status-pill { display: none !important; }
+
 .stage {
   position: absolute;
   background: transparent;
@@ -166,6 +173,8 @@ button.active {
   height: 100%;
   pointer-events: none;
   user-select: none;
+  /* mapa base transparente por padrão → vê o jogo por baixo */
+  opacity: .6;
 }
 .stage .layer {
   position: absolute;
@@ -248,8 +257,15 @@ button.active {
 }
 .stage.dragging { cursor: grabbing; }
 
-/* size modes */
-.stage.mode-large { inset: 0; }
+/* size modes — posição em px pelo JS (arrasto);
+   transform só aplica scale/rotate para não conflitar com a posição */
+.stage.mode-large {
+  inset: auto;
+  width: min(70vmin, 640px);
+  height: min(70vmin, 640px);
+  border: 1px solid rgba(255,213,74,.25);
+  border-radius: 8px;
+}
 .stage.mode-small {
   width: 260px; height: 260px;
   top: 16px; right: 16px;
