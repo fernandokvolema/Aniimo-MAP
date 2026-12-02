@@ -129,4 +129,10 @@
   });
 
   render();
+
+  // pré-carrega os32 mapas em segundo plano (3 em paralelo, Cache Storage):
+  // quando o usuário clicar em "Detectar", o reconhecimento já é rápido.
+  if (window.ANIIMO_MATCH && window.ANIIMO_MATCH.preload && data.length) {
+    window.ANIIMO_MATCH.preload(data, null);
+  }
 })();

@@ -62,8 +62,15 @@
       this.calibrating = false;
       this.calibType = "bau";
 
-      // posição do jogador
-      this.playerPos = null; // {x, y} em % do mapa
+      // posição do jogador (em % do minimapa) + direção do movimento (graus)
+      this.playerPos = null;
+      this.playerHeading = null;  // seta ▶ gira p/ onde você está indo
+      this._downXY = null;        // distingue clique de arrasto no palco
+
+      // estabilidade da detecção (o resultado precisa aparecer2x seguidas)
+      this._detStreakId = null;
+      this._detStreakN = 0;
+      this._lastSearchStatus = 0;
 
       // detecção contínua automática
       this._detecting = false;
@@ -128,6 +135,7 @@
             <h3>Localização</h3>
             <label class="checkrow"><input type="checkbox" id="ovOverlay"> Sobrepor ao jogo</label>
             <button id="ovLocate" class="primary small" style="width:100%">Iniciar detecção automática</button>
+            <button id="ovFloatNow" class="small" style="width:100%;margin-top:6px">🗗 Mapa flutuante</button>
             <button id="ovClearPos" class="small" style="width:100%;margin-top:6px">Limpar posição</button>
             <div id="ovPosInfo" style="color:var(--muted);font-size:11px;margin-top:6px"></div>
           </div>
@@ -270,6 +278,8 @@
 
       // flutuar / fechar — janela separada sempre por cima do jogo
       this.root.querySelector("#ovFluxar").addEventListener("click", () => this._toggleFloat());
+      const floatNow = this.root.querySelector("#ovFloatNow");
+      if (floatNow) floatNow.addEventListener("click", () => this._toggleFloat());
       this.root.querySelector("#ovClose").addEventListener("click", () => this.close());
 
       // toque no mapa (calibração ou posição)
@@ -332,13 +342,44 @@
     }
 
     /* ---------------- abertura / fechamento ---------------- */
+    /* carrega a imagem do mapa com cadeia de fallback:
+       direto (aniimo.kr) → proxy weserv → espelho wsrv. Se um falhar,
+       o próximo entra — a arte nunca fica em branco por causa de1 fonte. */
+    _setMapImg(url) {
+      const b = String(url).replace(/^https?:\/\//, "");
+      const chain = [
+        url,
+        "https://images.weserv.nl/?url=" + b + "&w=1024",
+        "https://wsrv.nl/?url=" + b + "&w=1024"
+      ];
+      let i = 0;
+      const img = this.mapImg;
+      img.onerror = () => {
+        i++;
+        if (i < chain.length) img.src = chain[i];
+        else img.onerror = null;
+      };
+      img.src = chain[0];
+    }
+
+    /* carrega os32 mapas em segundo plano (idempotente) —3 em paralelo */
+    _startPreload() {
+      const m = window.ANIIMO_MATCH;
+      if (!m || !m.preload || !window.SANCTUMS_DATA) return;
+      m.preload(window.SANCTUMS_DATA, p => {
+        if (!this._detecting && !this._detectSanctumId) {
+          this._setStatus("Carregando mapas… " + p.ready + "/" + p.total);
+        }
+      });
+    }
+
     open(sanctum) {
       this.sanctum = sanctum;
       this.isOpen = true;
       this.root.classList.add("open");
       const ph = this.root.querySelector("#ovPh");
       if (ph) ph.hidden = true;
-      this.mapImg.src = sanctum.url;
+      this._setMapImg(sanctum.url);
       this.root.querySelector("#ovTitle").textContent = sanctum.title;
       const tier = (window.ANIIMO_TIERS || {})[sanctum.difficulty];
       this.root.querySelector("#ovSub").textContent =
@@ -373,11 +414,15 @@
       this.root.querySelector("#ovSub").textContent =
         "Capture a minimapa — o app descobre qual Santuário você está.";
       this._setStatus("Compartilhe a tela para detectar");
+      // começa a carregar os32 mapas AGORA (em segundo plano) — na hora da
+      // detecção eles já estão prontos e o reconhecimento fica rápido.
+      this._startPreload();
       this._showHint(
-        "Clique em <b>Iniciar detecção automática</b> e compartilhe a tela do jogo — " +
-        "a janela com o mapa abre <b>por cima do jogo</b> (nunca atrás, mesmo em tela grande) " +
-        "e o app identifica sozinho o Santuário, acompanhando sua posição. " +
-        "Marque <b>Sobrepor ao jogo</b> para abrir/fechar essa janela flutuante quando quiser."
+        "1) Jogo em <b>janela ou tela cheia sem bordas</b> (evita o flutuante ficar atrás). " +
+        "2) Clique em <b>Iniciar detecção automática</b> e compartilhe a tela — o app acha o " +
+        "Santuário sozinho em ~1–2s. 3) Depois clique em <b>🗗 Mapa flutuante</b> para abrir " +
+        "o mapa por cima do jogo. Clique no mapa para marcar onde você está; a seta acompanha " +
+        "sua posição e direção."
       );
       this._setMode("large");
       this._centerStage();
@@ -548,6 +593,11 @@
       const x = ((e.clientX - rect.left) / rect.width) * 100;
       const y = ((e.clientY - rect.top) / rect.height) * 100;
       if (x < 0 || y < 0 || x > 100 || y > 100) return;
+      // clique que foi parte de um ARRASTO do mapa não conta como clique
+      if (this._downXY) {
+        const dx = e.clientX - this._downXY.x, dy = e.clientY - this._downXY.y;
+        if (dx * dx + dy * dy > 36) return; // moveu >6px
+      }
 
       if (this.calibrating) {
         const all = loadMarkers();
@@ -556,11 +606,14 @@
         saveMarkers(all);
         this._renderMarkers();
         this._setStatus(`Marcador ${ICONS[this.calibType].label} adicionado`);
-      } else if (e.altKey) {
-        // clique com Alt = define posição do jogador
+      } else {
+        // clique simples = "é aqui que eu tô" — o rastreio depois PRENDE no
+        // marcador vermelho por perto e acompanha (estilo MOANIIMO: toque
+        // mais ou menos, ele acha o ponto exato sozinho).
         this.playerPos = { x, y };
+        this.playerHeading = null;
         this._positionPlayer();
-        this._setPosInfo(`Sua posição: ${Math.round(x)}%, ${Math.round(y)}%`);
+        this._setPosInfo(`Sua posição: ${Math.round(x)}%, ${Math.round(y)}% — o rastreio ajusta sozinho`);
       }
     }
 
@@ -575,7 +628,13 @@
       const m = this._markerMarginPct();
       this.playerEl.style.left = Math.max(m, Math.min(100 - m, this.playerPos.x)) + "%";
       this.playerEl.style.top = Math.max(m, Math.min(100 - m, this.playerPos.y)) + "%";
-      this._postState({ t: "pos", x: this.playerPos.x, y: this.playerPos.y });
+      // a seta ▶ gira para onde você está indo (0°=leste, y p/ baixo=sul)
+      this.playerEl.style.transform =
+        "translate(-50%,-50%) rotate(" + Math.round(this.playerHeading || 0) + "deg)";
+      this._postState({
+        t: "pos", x: this.playerPos.x, y: this.playerPos.y,
+        h: this.playerHeading
+      });
     }
 
     /* envia o estado atual para a janela separada (window.open).
@@ -622,10 +681,12 @@
         this._detectRect = null;        // retângulo do minimapa na tela (fração)
         if (this._locateBtn) this._locateBtn.textContent = "Parar detecção";
         this._setStatus("Detectando minimapa automaticamente…");
+        this._startPreload(); // garante os mapas carregando (progresso visível)
         this._showHint(this._floatOpen()
-          ? "Janela do mapa aberta POR CIMA do jogo. O app identifica sozinho o Santuário e acompanha sua posição."
-          : "Compartilhando a tela. Marque <b>Sobrepor ao jogo</b> para abrir a janela por cima do jogo — " +
-            "o app identifica sozinho o Santuário e acompanha sua posição.");
+          ? "Janela do mapa aberta POR CIMA do jogo. O app identifica sozinho o Santuário (1–2s) e acompanha posição e direção."
+          : "Compartilhando a tela. Agora clique em <b>🗗 Mapa flutuante</b> — o mapa abre por cima do jogo. " +
+            "Identificação automática em ~1–2s; seta acompanha posição e direção. " +
+            "(Jogo em janela ou tela cheia sem bordas.)");
         this._detectLoop();
         // se o usuário para a tela compartilhada, para a detecção
         stream.getVideoTracks()[0].addEventListener("ended", () => this._stopDetect());
@@ -653,35 +714,17 @@
           const ctx = canvas.getContext("2d", { willReadFrequently: true });
           ctx.drawImage(video, 0, 0);
 
-          // (a) detecção do Sanctum — espaçada, só quando mudou ou não tem ainda.
-          // detectMinimap já filtra falsos positivos (score alto + margem),
-          // então só aceita detecção confiável.
-          if (!this._detectSanctumId || now - lastDetect > 3000) {
-            if (now - lastDetect > 3000) {
-              lastDetect = now;
-              try {
-                const det = await window.ANIIMO_MATCH.detectMinimap(canvas, sanctums);
-                if (det && det.confident && det.id !== this._detectSanctumId) {
-                  this._detectSanctumId = det.id;
-                  this._detectRect = det.rect;
-                  const s = sanctums.find(x => x.id === det.id);
-                  if (s) {
-                    this.open(s);
-                    this._setStatus("Santuário #" + det.id + " detectado", true);
-                    // se a janela flutuante está aberta, o mapa já aparece
-                    // nela (por cima do jogo) — mesma página, só mudou de janela
-                    this._showHint("Santuário <b>#" + det.id + "</b> identificado automaticamente. " +
-                      "Acompanhando sua posição no mapa." +
-                      (this._floatOpen()
-                        ? ""
-                        : " Clique em <b>Sobrepor ao jogo</b> para ver por cima do jogo."));
-                  }
-                }
-              } catch (e) { /* erro de leitura — ignora e segue */ }
-            }
+          // (a) detecção do Sanctum — a cada700ms (rápido) + confirmação2x
+          // seguidas dentro de _handleDetect (estabilidade mata falso positivo).
+          if (now - lastDetect > 700) {
+            lastDetect = now;
+            try {
+              const det = await window.ANIIMO_MATCH.detectMinimap(canvas, sanctums);
+              this._handleDetect(det, sanctums);
+            } catch (e) { /* erro de leitura — ignora e segue */ }
           }
 
-          // (b) acompanha a posição do jogador no minimapa — a cada frame leve
+          // (b) acompanha a posição E a direção do jogador no minimapa
           if (this._detectSanctumId && this._detectRect) {
             try {
               const rect = this._detectRect;
@@ -693,12 +736,30 @@
               mc.width = mw; mc.height = mh;
               mc.getContext("2d", { willReadFrequently: true })
                 .drawImage(canvas, mx, my, mw, mh, 0, 0);
-              const pos = window.ANIIMO_MATCH.trackPlayer(mc);
-              if (pos) {
+              // prev = última posição → trava no marcador perto dele
+              const pos = window.ANIIMO_MATCH.trackPlayer(mc, this.playerPos);
+              if (pos && pos.n >= 3) {
+                const prev = this.playerPos;
+                if (prev) {
+                  const dx = pos.x - prev.x, dy = pos.y - prev.y;
+                  if (dx * dx + dy * dy > 0.16) { // moveu >0,4% do minimapa
+                    const ang = Math.atan2(dy, dx) * 180 / Math.PI;
+                    if (this.playerHeading == null) this.playerHeading = ang;
+                    else {
+                      let d = ang - this.playerHeading;
+                      while (d > 180) d -= 360;
+                      while (d < -180) d += 360;
+                      this.playerHeading += d * 0.35; // suaviza o giro
+                    }
+                  }
+                }
                 this.playerPos = { x: pos.x, y: pos.y };
                 this._positionPlayer();
                 this._setPosInfo("Santuário #" + this._detectSanctumId +
-                  " · sua posição: " + Math.round(pos.x) + "%, " + Math.round(pos.y) + "%");
+                  " · posição " + Math.round(pos.x) + "%, " + Math.round(pos.y) + "%" +
+                  (this.playerHeading != null
+                    ? " · " + this._dirWord(this.playerHeading)
+                    : ""));
               }
             } catch (e) { /* ignora erro de leitura do minimapa */ }
           }
@@ -709,6 +770,59 @@
       } finally {
         this._detecting = false;
       }
+    }
+
+    /* avalia um resultado do detectMinimap (fora do loop → testável).
+       REGRA DE OURO: o mesmo id confiável precisa aparecer2x seguidas para
+       abrir (2 passes ≈0,7–1,4s — rápido e estável). Enquanto isso mostra
+       progresso real: "Procurando… melhor #35 0.63 (12/32 mapas)". */
+    _handleDetect(det, sanctums) {
+      if (!det) return;
+      if (!this._detectSanctumId) {
+        const now = Date.now();
+        if (now - this._lastSearchStatus > 1200) {
+          this._lastSearchStatus = now;
+          if (det.id != null) {
+            this._setStatus("Procurando… melhor #" + det.id + " " +
+              Number(det.score || 0).toFixed(2) +
+              " (" + det.ready + "/" + det.total + " mapas)");
+          } else if (det.total) {
+            this._setStatus("Procurando… mapas " + det.ready + "/" + det.total);
+          }
+        }
+      }
+      if (!det.confident || det.id == null) {
+        this._detStreakId = null;
+        this._detStreakN = 0;
+        return;
+      }
+      if (det.id === this._detStreakId) this._detStreakN++;
+      else { this._detStreakId = det.id; this._detStreakN = 1; }
+
+      if (det.id === this._detectSanctumId) {
+        if (det.rect) this._detectRect = det.rect; // segue o retângulo do minimapa
+        return; // já aberto
+      }
+      if (this._detStreakN < 2) return; // confirmação:2x seguidas
+
+      const s = (sanctums || []).find(x => x.id === det.id);
+      if (!s) return;
+      this._detectSanctumId = det.id;
+      this._detectRect = det.rect;
+      this.open(s);
+      this._setStatus("Santuário #" + det.id + " detectado", true);
+      this._showHint("Santuário <b>#" + det.id + "</b> identificado automaticamente. " +
+        "Acompanhando sua posição e direção no mapa." +
+        (this._floatOpen()
+          ? ""
+          : " Clique em <b>🗗 Mapa flutuante</b> para ver por cima do jogo."));
+    }
+
+    /* direção do movimento em palavras (0°=leste, y p/ baixo=sul) */
+    _dirWord(deg) {
+      const dirs = ["leste", "sudeste", "sul", "sudoeste", "oeste", "noroeste", "norte", "nordeste"];
+      const i = Math.round((((deg % 360) + 360) % 360) / 45) % 8;
+      return "indo p/ " + dirs[i];
     }
 
     _stopDetect() {
@@ -881,6 +995,7 @@
           if (s && (!this.sanctum || this.sanctum.id !== s.id)) this.open(s);
         } else if (m.t === "pos") {
           this.playerPos = (m.x == null) ? null : { x: m.x, y: m.y };
+          this.playerHeading = (m.h == null) ? null : m.h;
           this._positionPlayer();
         } else if (m.t === "close") {
           this.entrarDetec();
@@ -955,6 +1070,8 @@
       if (chk) chk.checked = !!open;
       const btn = this.root.querySelector("#ovFluxar");
       if (btn) btn.textContent = open ? "Fechar janela sobre o jogo" : "Flutuar sobre o jogo";
+      const btn2 = this.root.querySelector("#ovFloatNow");
+      if (btn2) btn2.textContent = open ? "✕ Fechar mapa flutuante" : "🗗 Mapa flutuante";
     }
 
     /* agenda no relógio da janela flutuante quando ela existe: janelas em
@@ -977,6 +1094,9 @@
       el.addEventListener("mousedown", e => {
         if (e.target.closest(".marker") || e.target.closest(".pos-marker")) return;
         if (e.button !== 0) return;
+        // guarda onde o mouse desceu p/ o clique pós-arrasto não valer como
+        // "marcar posição" em _onStageClick
+        this._downXY = { x: e.clientX, y: e.clientY };
         let view = window;
         try { view = el.ownerDocument.defaultView || window; } catch (err) {}
         let drag = { x: e.clientX, y: e.clientY, left: el.offsetLeft, top: el.offsetTop };
