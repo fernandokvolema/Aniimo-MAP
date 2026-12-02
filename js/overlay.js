@@ -69,6 +69,9 @@
       this._detecting = false;
       this._overlayOnGame = false;  // janela flutuante aberta sobre o jogo (abre num clique)
       this._pipWin = null;          // janela SEPARADA sempre no topo (Document PiP)
+      this._popupWin = null;        // fallback: janela separada comum (window.open)
+      this._bc = null;              // canal p/ sincronizar a janela separada
+      this._isPopup = false;        // true = esta instância É a janela separada
 
       this._build();
       this._bind();
@@ -83,6 +86,12 @@
           <div class="layer" id="ovLayer"></div>
           <div class="pos-marker" id="ovPlayer" style="display:none">
             <div class="dot">▶</div>
+          </div>
+          <div class="ph" id="ovPh" hidden>
+            <div class="ph-title">🎯 Mapa ainda não identificado</div>
+            <div class="ph-text">Inicie a detecção: o app descobre o Santuário sozinho e o mapa aparece aqui.</div>
+            <button id="ovPhDetect" class="primary small">Iniciar detecção automática</button>
+            <button id="ovPhFloat" class="small">Sobrepor ao jogo</button>
           </div>
         </div>
 
@@ -177,6 +186,7 @@
         this.layers[k] = !this.layers[k];
         btn.classList.toggle("off", !this.layers[k]);
         this._renderMarkers();
+        this._postState({ t: "layers", layers: Object.assign({}, this.layers) });
       });
 
       // sliders
@@ -187,6 +197,7 @@
         this.opacity = op.value / 100;
         this.mapImg.style.opacity = this.opacity;
         this.root.querySelector("#ovOpacityVal").textContent = op.value;
+        this._postState({ t: "opacity", v: this.opacity });
       });
       const zo = this.root.querySelector("#ovZoom");
       zo.addEventListener("input", () => {
@@ -222,6 +233,28 @@
           }
         });
       }
+      // botões GRANDES no centro do mapa (sem santuário aberto ainda)
+      const phDetect = this.root.querySelector("#ovPhDetect");
+      if (phDetect) phDetect.addEventListener("click", e => {
+        e.stopPropagation();
+        this._startCapture();
+      });
+      const phFloat = this.root.querySelector("#ovPhFloat");
+      if (phFloat) phFloat.addEventListener("click", e => {
+        e.stopPropagation();
+        this._floatOnGame();
+      });
+      // canal de mensagem para sincronizar uma janela separada (window.open)
+      try {
+        this._bc = new BroadcastChannel("aniimo-overlay");
+        this._bc.onmessage = ev => {
+          if (ev.data && ev.data.t === "bye" && this._popupWin) {
+            this._popupWin = null;
+            this._setFloatUI(false);
+            this._setStatus("Janela separada fechada");
+          }
+        };
+      } catch (e) { this._bc = null; }
       this.root.querySelector("#ovClearPos").addEventListener("click", () => {
         this.playerPos = null;
         this.playerEl.style.display = "none";
@@ -303,6 +336,8 @@
       this.sanctum = sanctum;
       this.isOpen = true;
       this.root.classList.add("open");
+      const ph = this.root.querySelector("#ovPh");
+      if (ph) ph.hidden = true;
       this.mapImg.src = sanctum.url;
       this.root.querySelector("#ovTitle").textContent = sanctum.title;
       const tier = (window.ANIIMO_TIERS || {})[sanctum.difficulty];
@@ -319,6 +354,8 @@
       this.opacity = 0.6; this.zoom = 1; this.rotation = 0;
       this.mapImg.style.opacity = 0.6;
       this._applyTransform();
+      // avisa uma eventual janela separada (window.open) para abrir o mesmo mapa
+      this._postState({ t: "open", id: sanctum.id });
     }
 
     /* Entra no modo DETECTAR: abre o overlay sem sanctum nenhum e já aponta
@@ -328,6 +365,8 @@
       this.sanctum = null;
       this.isOpen = true;
       this.root.classList.add("open");
+      const ph = this.root.querySelector("#ovPh");
+      if (ph) ph.hidden = false;   // mostra os botões grandes no centro do mapa
       this.mapImg.src = "";
       this.layer.innerHTML = "";
       this.root.querySelector("#ovTitle").textContent = "Identificação automática";
@@ -356,6 +395,9 @@
       this.root.classList.remove("open");
       this._setStatus("Overlay fechado");
       this._hideHint();
+      this._postState({ t: "close" });
+      // se esta instância É a janela separada (Ex.: Escape), fecha a própria janela
+      if (this._isPopup) { try { window.close(); } catch (e) {} }
     }
 
     _setStatus(text, detected) {
@@ -524,11 +566,23 @@
 
     /* ---------------- posição do jogador ---------------- */
     _positionPlayer() {
-      if (!this.playerPos) { this.playerEl.style.display = "none"; return; }
+      if (!this.playerPos) {
+        this.playerEl.style.display = "none";
+        this._postState({ t: "pos", x: null, y: null });
+        return;
+      }
       this.playerEl.style.display = "block";
       const m = this._markerMarginPct();
       this.playerEl.style.left = Math.max(m, Math.min(100 - m, this.playerPos.x)) + "%";
       this.playerEl.style.top = Math.max(m, Math.min(100 - m, this.playerPos.y)) + "%";
+      this._postState({ t: "pos", x: this.playerPos.x, y: this.playerPos.y });
+    }
+
+    /* envia o estado atual para a janela separada (window.open).
+       A janela separada NÃO reenvia (ela é a leitora) — evita eco em loop. */
+    _postState(msg) {
+      if (this._isPopup || !this._bc) return;
+      try { this._bc.postMessage(msg); } catch (e) {}
     }
     _setPosInfo(text) {
       this.root.querySelector("#ovPosInfo").textContent = text;
@@ -545,7 +599,7 @@
         return;
       }
       if (this._detecting) { this._stopDetect(); return; }   // alterna: para a detecção
-      const floatWasOpen = !!(this._pipWin && !this._pipWin.closed);
+      const floatWasOpen = this._floatOpen();
       try {
         // 1) compartilha a tela e 2) ABRE A JANELA FLUTUANTE no MESMO clique —
         // o navegador exige um clique para a janela sempre-no-topo, então ela
@@ -568,7 +622,7 @@
         this._detectRect = null;        // retângulo do minimapa na tela (fração)
         if (this._locateBtn) this._locateBtn.textContent = "Parar detecção";
         this._setStatus("Detectando minimapa automaticamente…");
-        this._showHint((this._pipWin && !this._pipWin.closed)
+        this._showHint(this._floatOpen()
           ? "Janela do mapa aberta POR CIMA do jogo. O app identifica sozinho o Santuário e acompanha sua posição."
           : "Compartilhando a tela. Marque <b>Sobrepor ao jogo</b> para abrir a janela por cima do jogo — " +
             "o app identifica sozinho o Santuário e acompanha sua posição.");
@@ -618,7 +672,7 @@
                     // nela (por cima do jogo) — mesma página, só mudou de janela
                     this._showHint("Santuário <b>#" + det.id + "</b> identificado automaticamente. " +
                       "Acompanhando sua posição no mapa." +
-                      ((this._pipWin && !this._pipWin.closed)
+                      (this._floatOpen()
                         ? ""
                         : " Clique em <b>Sobrepor ao jogo</b> para ver por cima do jogo."));
                   }
@@ -710,52 +764,146 @@
        Limite do navegador: abrir a janela exige um clique — por isso ela abre
        junto do clique em "Iniciar detecção automática" ou de "Sobrepor ao jogo". */
     async _floatOnGame() {
-      if (this._pipWin && !this._pipWin.closed) return true;
+      if (this._floatOpen()) return true;
       const dpi = window.documentPictureInPicture;
-      if (!dpi || !dpi.requestWindow) {
-        this._setStatus("Janela flutuante só no Chrome/Edge desktop (Document PiP)");
-        return false;
+      if (dpi && dpi.requestWindow) {
+        try {
+          const sw = Math.round(this.stage.offsetWidth || 640);
+          const sh = Math.round(this.stage.offsetHeight || 640);
+          let pip;
+          try {
+            pip = await dpi.requestWindow({
+              width: Math.min(sw + 24, (window.screen && window.screen.availWidth) || 1280),
+              height: Math.min(sh + 56, (window.screen && window.screen.availHeight) || 800)
+            });
+          } catch (e1) {
+            // segunda tentativa sem as opções de tamanho
+            console.error("Document PiP (com tamanho) falhou:", e1);
+            pip = await dpi.requestWindow();
+          }
+          this._pipWin = pip;
+          const pdoc = pip.document;
+
+          // fundo transparente + o mapa preenche a janela inteira
+          const style = pdoc.createElement("style");
+          style.textContent =
+            "html,body{margin:0;padding:0;width:100%;height:100%;" +
+            "background:transparent!important;overflow:hidden}" +
+            "#ovStage{position:absolute!important;left:0!important;top:0!important;" +
+            "width:100%!important;height:100%!important;border-radius:0!important;" +
+            "background:#0d0f14}";
+          pdoc.head.appendChild(style);
+          // copia os estilos do app para a janela flutuante
+          document.querySelectorAll('link[rel="stylesheet"], style').forEach(n => {
+            pdoc.head.appendChild(n.cloneNode(true));
+          });
+          pdoc.title = "Aniimo — mapa sobre o jogo";
+
+          // move SÓ o mapa para a janela (toolbar/controles ficam na principal)
+          pdoc.body.appendChild(this.stage);
+          this._updateMarkerSize();
+
+          this._onPipResize = () => this._updateMarkerSize();
+          pip.addEventListener("resize", this._onPipResize);
+          pip.addEventListener("pagehide", () => this._restoreStage());
+
+          this._setFloatUI(true);
+          this._setStatus("Janela aberta POR CIMA do jogo");
+          this._showHint("✅ Janela do mapa aberta <b>por cima do jogo</b> — nunca fica atrás dele. " +
+            "Arraste-a para onde quiser; o mapa e sua posição continuam atualizando sozinhos.");
+          return true;
+        } catch (e) {
+          console.error("Document PiP falhou:", e);
+          if (this._pipWin) {
+            try { this._pipWin.close(); } catch (_) {}
+            this._pipWin = null;
+          }
+          this._showHint("⚠️ A janela flutuante do navegador falhou (" +
+            ((e && e.message) || e) + "). Abrindo uma janela separada como alternativa…");
+        }
+      } else {
+        this._showHint("⚠️ Seu navegador não tem a janela flutuante (Document PiP). " +
+          "Abrindo uma janela separada como alternativa — melhor experiência no Chrome/Edge.");
       }
+      // fallback: janela separada comum — funciona em qualquer navegador
+      return this._floatPopup();
+    }
+
+    /* fallback: janela separada comum (window.open) — funciona em QUALQUER
+       navegador. Não fica sempre no topo (limitação do sistema), mas é uma
+       janela própria que você arrasta sobre o jogo, com o mapa ao vivo. */
+    _floatPopup() {
       try {
-        const sw = Math.round(this.stage.offsetWidth || 640);
-        const sh = Math.round(this.stage.offsetHeight || 640);
-        const pip = await dpi.requestWindow({
-          width: Math.min(sw + 24, (window.screen && window.screen.availWidth) || 1280),
-          height: Math.min(sh + 56, (window.screen && window.screen.availHeight) || 800)
-        });
-        this._pipWin = pip;
-        const pdoc = pip.document;
-
-        // fundo transparente + o mapa preenche a janela inteira
-        const style = pdoc.createElement("style");
-        style.textContent =
-          "html,body{margin:0;padding:0;width:100%;height:100%;" +
-          "background:transparent!important;overflow:hidden}" +
-          "#ovStage{position:absolute!important;left:0!important;top:0!important;" +
-          "width:100%!important;height:100%!important;border-radius:0!important;" +
-          "background:#0d0f14}";
-        pdoc.head.appendChild(style);
-        // copia os estilos do app para a janela flutuante
-        document.querySelectorAll('link[rel="stylesheet"], style').forEach(n => {
-          pdoc.head.appendChild(n.cloneNode(true));
-        });
-        pdoc.title = "Aniimo — mapa sobre o jogo";
-
-        // move SÓ o mapa para a janela (toolbar/controles ficam na principal)
-        pdoc.body.appendChild(this.stage);
-        this._updateMarkerSize();
-
-        this._onPipResize = () => this._updateMarkerSize();
-        pip.addEventListener("resize", this._onPipResize);
-        pip.addEventListener("pagehide", () => this._restoreStage());
-
+        const id = this.sanctum ? this.sanctum.id : "";
+        const url = "overlay.html?float=1" + (id ? "&sanctum=" + id : "");
+        const win = window.open(url, "aniimo-float", "popup=yes,width=680,height=720");
+        if (!win) {
+          this._setStatus("Popup bloqueado pelo navegador");
+          this._showHint("⚠️ O navegador bloqueou a janela. Permita <b>pop-ups</b> deste site e clique de novo.");
+          return false;
+        }
+        this._popupWin = win;
         this._setFloatUI(true);
-        this._setStatus("Janela aberta POR CIMA do jogo");
+        this._setStatus("Janela separada aberta");
+        this._showHint("🗗 Janela separada aberta — <b>arraste-a sobre o jogo</b>. O mapa e sua posição " +
+          "atualizam nela ao vivo. (No Chrome/Edge a opção flutuante fica sempre no topo; " +
+          "esta aqui depende do foco da janela.)");
         return true;
       } catch (e) {
-        this._setStatus("Não foi possível abrir a janela flutuante");
+        console.error("window.open falhou:", e);
+        this._setStatus("Não foi possível abrir a janela");
+        this._showHint("⚠️ Não abriu a janela: " + ((e && e.message) || e));
         return false;
       }
+    }
+
+    /* alguma janela flutuante/separada está aberta? */
+    _floatOpen() {
+      return !!((this._pipWin && !this._pipWin.closed) ||
+                (this._popupWin && !this._popupWin.closed));
+    }
+
+    /* usado pela janela SEPARADA (overlay.html?float=1): recebe o estado da
+       janela principal (santuário, posição, opacidade, camadas) ao vivo */
+    escutarFlutuante() {
+      this._isPopup = true;
+      // UM canal só por janela (o criado em _bind) — dois canais na mesma
+      // janela fariam as mensagens ecoarem em loop infinito
+      if (!this._bc) {
+        try { this._bc = new BroadcastChannel("aniimo-overlay"); } catch (e) { return; }
+      }
+      const bc = this._bc;
+      bc.onmessage = ev => {
+        const m = ev.data || {};
+        if (m.t === "open") {
+          const list = (window.SANCTUMS_DATA && window.SANCTUMS_DATA.sanctums) || [];
+          const s = list.find(x => x.id === m.id);
+          if (s && (!this.sanctum || this.sanctum.id !== s.id)) this.open(s);
+        } else if (m.t === "pos") {
+          this.playerPos = (m.x == null) ? null : { x: m.x, y: m.y };
+          this._positionPlayer();
+        } else if (m.t === "close") {
+          this.entrarDetec();
+        } else if (m.t === "opacity") {
+          this.opacity = m.v;
+          this.mapImg.style.opacity = m.v;
+          const sl = this.root.querySelector("#ovOpacity");
+          if (sl) {
+            sl.value = Math.round(m.v * 100);
+            this.root.querySelector("#ovOpacityVal").textContent = sl.value;
+          }
+        } else if (m.t === "layers") {
+          this.layers = Object.assign({}, m.layers);
+          this.root.querySelectorAll("#ovToggles button[data-layer]").forEach(b => {
+            b.classList.toggle("off", !this.layers[b.dataset.layer]);
+          });
+          this._renderMarkers();
+        }
+      };
+      // avisa a janela principal quando esta fecha
+      const bye = () => { try { bc.postMessage({ t: "bye" }); } catch (e) {} };
+      window.addEventListener("pagehide", bye);
+      window.addEventListener("beforeunload", bye);
     }
 
     /* devolve o mapa para a janela principal quando a flutuante fecha */
@@ -779,17 +927,24 @@
     }
 
     _closeFloat() {
+      if (this._popupWin) {
+        try { this._popupWin.close(); } catch (e) {}
+        this._popupWin = null;
+      }
       const pip = this._pipWin;
       if (pip) {
         try { pip.close(); } catch (e) {}
       }
       if (this._pipWin || (this.stage && this.stage.parentElement !== this.root)) {
         this._restoreStage();
+      } else if (this._overlayOnGame) {
+        this._setFloatUI(false);
+        this._setStatus("Janela flutuante fechada");
       }
     }
 
     _toggleFloat() {
-      if (this._pipWin && !this._pipWin.closed) this._closeFloat();
+      if (this._floatOpen()) this._closeFloat();
       else this._floatOnGame();
     }
 

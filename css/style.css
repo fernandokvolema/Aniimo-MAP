@@ -160,6 +160,17 @@ body.floating .toolbar,
 body.floating .hint,
 body.floating .status-pill { display: none !important; }
 
+/* janela separada (window.open) com SÓ o mapa — sem toolbar */
+body.float-window { background: var(--bg); overflow: hidden; }
+body.float-window .toolbar,
+body.float-window .hint,
+body.float-window .status-pill,
+body.float-window .topbar,
+body.float-window .gallery-wrap { display: none !important; }
+body.float-window .stage-root { display: block !important; }
+/* a janela separada é só VISUALIZAÇÃO — os controles ficam na janela principal */
+body.float-window .ph button { display: none; }
+
 .stage {
   position: absolute;
   background: transparent;
@@ -259,6 +270,26 @@ body.floating .status-pill { display: none !important; }
   font-size: 13px; font-weight: 800; color: #1a1400;
 }
 .stage.dragging { cursor: grabbing; }
+
+/* cartão de ação no centro do mapa — quando ainda não há santuário aberto.
+   Botões GRANDES e óbvios: "Iniciar detecção" e "Sobrepor ao jogo". */
+.stage .ph {
+  position: absolute;
+  left: 50%; top: 50%;
+  transform: translate(-50%, -50%);
+  z-index: 25;
+  width: min(88%, 380px);
+  text-align: center;
+  background: rgba(15,17,23,.94);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  padding: 18px 20px;
+  pointer-events: auto;
+}
+.stage .ph[hidden] { display: none; }
+.stage .ph .ph-title { font-weight: 700; font-size: 15px; margin-bottom: 6px; }
+.stage .ph .ph-text { color: var(--muted); font-size: 13px; margin-bottom: 12px; }
+.stage .ph button { margin: 4px; }
 
 /* size modes — posição em px pelo JS (arrasto);
    transform só aplica scale/rotate para não conflitar com a posição */

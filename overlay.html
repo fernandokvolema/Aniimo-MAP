@@ -18,11 +18,24 @@
 <script>
 (function () {
   "use strict";
+  const params = new URLSearchParams(location.search);
   const data = window.SANCTUMS_DATA && window.SANCTUMS_DATA.sanctums || [];
-  const idParam = parseInt(new URLSearchParams(location.search).get("sanctum"), 10);
+  const idParam = parseInt(params.get("sanctum"), 10);
   const sanctum = idParam && data.find((s) => s.id === idParam) || null;
+  const isFloat = params.get("float") === "1";   // janela SEPARADA (window.open)
 
-  if (!sanctum) {
+  if (isFloat) {
+    // janela separada: só o mapa, sem toolbar — recebe o estado ao vivo
+    document.body.classList.add("float-window");
+    document.title = "Aniimo — mapa sobre o jogo";
+    const stage = new OverlayStage(document.getElementById("stage-root"));
+    stage.escutarFlutuante();
+    if (sanctum) stage.open(sanctum);
+    else stage.entrarDetec();
+    return;
+  }
+
+  if (!sanctum && (!data || !data.length)) {
     document.body.innerHTML =
       '<div style="padding:24px;color:#e8ecf2;font-family:sans-serif">' +
       "Nenhum mapa encontrado. Adicione dados em <code>data/sanctums.json</code>.</div>";
@@ -31,7 +44,6 @@
 
   document.title = "Aniimo Egg Heist Map — Overlay";
   const stage = new OverlayStage(document.getElementById("stage-root"));
-
   if (sanctum) {
     // entrada manual por URL com ?sanctum=N
     document.title = "Aniimo Egg Heist Map — " + sanctum.title;
