@@ -100,6 +100,17 @@
     state.stage.open(s);
   }
 
+  // Porta de entrada principal: detectar automaticamente, sem escolher mapa.
+  function detectOverlay() {
+    if (state.stage) state.stage.close();
+    state.stage = new window.OverlayStage(root);
+    state.stage.entrarDetec();
+  }
+
+  // Botão principal: detectação automática (sem precisar escolher um mapa)
+  const detectBtn = document.getElementById("btn-detect");
+  if (detectBtn) detectBtn.addEventListener("click", detectOverlay);
+
   // Filtros
   document.getElementById("f-tier").addEventListener("change", (e) => {
     state.tier = e.target.value;

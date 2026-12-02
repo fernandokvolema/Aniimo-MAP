@@ -274,6 +274,32 @@
       this._applyTransform();
     }
 
+    /* Entra no modo DETECTAR: abre o overlay sem sanctum nenhum e já aponta
+       para a captura da minimapa. O app identifica sozinho qual mapa é.
+       Esta é a porta de entrada principal — não exige escolher um mapa. */
+    entrarDetec() {
+      this.sanctum = null;
+      this.isOpen = true;
+      this.root.classList.add("open");
+      this.mapImg.src = "";
+      this.layer.innerHTML = "";
+      this.root.querySelector("#ovTitle").textContent = "Identificação automática";
+      this.root.querySelector("#ovSub").textContent =
+        "Capture a minimapa — o app descobre qual Santuário você está.";
+      this._setStatus("Capture a minimapa para identificar");
+      this._showHint(
+        "Clique em <b>Capturar minimapa</b>, arraste uma caixa sobre o minimapa do jogo " +
+        "e confirme. O app identifica sozinho o Santuário e abre o mapa correto."
+      );
+      this._setMode("large");
+      this.root.querySelector("#ovOpacity").value = 55;
+      this.root.querySelector("#ovZoom").value = 100;
+      this.root.querySelector("#ovRot").value = 0;
+      this.opacity = 0.55; this.zoom = 1; this.rotation = 0;
+      this.stage.style.opacity = 0.55;
+      this._applyTransform();
+    }
+
     close() {
       this.isOpen = false;
       this.root.classList.remove("open");

@@ -19,8 +19,8 @@
 (function () {
   "use strict";
   const data = window.SANCTUMS_DATA && window.SANCTUMS_DATA.sanctums || [];
-  const id = parseInt(new URLSearchParams(location.search).get("sanctum"), 10);
-  const sanctum = data.find((s) => s.id === id) || data[0];
+  const idParam = parseInt(new URLSearchParams(location.search).get("sanctum"), 10);
+  const sanctum = idParam && data.find((s) => s.id === idParam) || null;
 
   if (!sanctum) {
     document.body.innerHTML =
@@ -29,9 +29,17 @@
     return;
   }
 
-  document.title = "Aniimo Egg Heist Map — " + sanctum.title;
+  document.title = "Aniimo Egg Heist Map — Overlay";
   const stage = new OverlayStage(document.getElementById("stage-root"));
-  stage.open(sanctum);
+
+  if (sanctum) {
+    // entrada manual por URL com ?sanctum=N
+    document.title = "Aniimo Egg Heist Map — " + sanctum.title;
+    stage.open(sanctum);
+  } else {
+    // entrada principal: detectar automaticamente (sem precisar escolher o mapa)
+    stage.entrarDetec();
+  }
 })();
 </script>
 </body>
