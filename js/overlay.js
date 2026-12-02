@@ -67,7 +67,8 @@
 
       // detecção contínua automática
       this._detecting = false;
-      this._overlayOnGame = true;   // sobrepor o mapa sobre a tela do jogo
+      this._overlayOnGame = false;  // janela flutuante aberta sobre o jogo (abre num clique)
+      this._pipWin = null;          // janela SEPARADA sempre no topo (Document PiP)
 
       this._build();
       this._bind();
@@ -116,7 +117,7 @@
 
           <div class="panel">
             <h3>Localização</h3>
-            <label class="checkrow"><input type="checkbox" id="ovOverlay" checked> Sobrepor ao jogo</label>
+            <label class="checkrow"><input type="checkbox" id="ovOverlay"> Sobrepor ao jogo</label>
             <button id="ovLocate" class="primary small" style="width:100%">Iniciar detecção automática</button>
             <button id="ovClearPos" class="small" style="width:100%;margin-top:6px">Limpar posição</button>
             <div id="ovPosInfo" style="color:var(--muted);font-size:11px;margin-top:6px"></div>
@@ -207,11 +208,19 @@
       // localização (detecção contínua automática — alterna iniciar/parar)
       this._locateBtn = this.root.querySelector("#ovLocate");
       this._locateBtn.addEventListener("click", () => this._startCapture());
-      // opção "Sobrepor ao jogo": se marcada, o mapa flutua sobre a tela do jogo
+      // opção "Sobrepor ao jogo": abre a janela SEPARADA sempre por cima do
+      // jogo (o navegador exige um clique para abrir a janela flutuante)
       const overlayChk = this.root.querySelector("#ovOverlay");
       if (overlayChk) {
         overlayChk.checked = this._overlayOnGame;
-        overlayChk.addEventListener("change", e => { this._overlayOnGame = e.target.checked; });
+        overlayChk.addEventListener("change", async () => {
+          if (overlayChk.checked) {
+            const ok = await this._floatOnGame();
+            if (!ok) { overlayChk.checked = false; this._overlayOnGame = false; }
+          } else {
+            this._closeFloat();
+          }
+        });
       }
       this.root.querySelector("#ovClearPos").addEventListener("click", () => {
         this.playerPos = null;
@@ -226,8 +235,8 @@
       this.root.querySelector("#ovCalibMode").addEventListener("click", () => this._toggleCalib());
       this.root.querySelector("#ovCalibClear").addEventListener("click", () => this._clearMarkers());
 
-      // flutuar / fechar
-      this.root.querySelector("#ovFluxar").addEventListener("click", () => this._floatOnGame());
+      // flutuar / fechar — janela separada sempre por cima do jogo
+      this.root.querySelector("#ovFluxar").addEventListener("click", () => this._toggleFloat());
       this.root.querySelector("#ovClose").addEventListener("click", () => this.close());
 
       // toque no mapa (calibração ou posição)
@@ -251,12 +260,22 @@
         `scale(${this.zoom}) rotate(${this.rotation}deg)`;
     }
 
-    /* centraliza o mapa na viewport (coordenadas de viewport, não da janela) */
+    /* janela onde o mapa está agora (principal ou flutuante) */
+    _view() {
+      try {
+        const v = this.stage && this.stage.ownerDocument && this.stage.ownerDocument.defaultView;
+        if (v) return v;
+      } catch (e) {}
+      return window;
+    }
+
+    /* centraliza o mapa na viewport da janela atual (principal ou flutuante) */
     _centerStage() {
+      const view = this._view();
       const w = this.stage.offsetWidth || 640;
       const h = this.stage.offsetHeight || 640;
-      this.stage.style.left = Math.round((window.innerWidth - w) / 2) + "px";
-      this.stage.style.top = Math.round((window.innerHeight - h) / 2) + "px";
+      this.stage.style.left = Math.max(0, Math.round((view.innerWidth - w) / 2)) + "px";
+      this.stage.style.top = Math.max(0, Math.round((view.innerHeight - h) / 2)) + "px";
     }
 
     _adjustZoom(delta) {
@@ -316,8 +335,10 @@
         "Capture a minimapa — o app descobre qual Santuário você está.";
       this._setStatus("Compartilhe a tela para detectar");
       this._showHint(
-        "Clique em <b>Iniciar detecção automática</b>, compartilhe a tela do jogo e pronto. " +
-        "O app identifica sozinho o Santuário, abre o mapa e acompanha sua posição — nada mais a fazer."
+        "Clique em <b>Iniciar detecção automática</b> e compartilhe a tela do jogo — " +
+        "a janela com o mapa abre <b>por cima do jogo</b> (nunca atrás, mesmo em tela grande) " +
+        "e o app identifica sozinho o Santuário, acompanhando sua posição. " +
+        "Marque <b>Sobrepor ao jogo</b> para abrir/fechar essa janela flutuante quando quiser."
       );
       this._setMode("large");
       this._centerStage();
@@ -330,6 +351,7 @@
     }
 
     close() {
+      this._closeFloat();
       this.isOpen = false;
       this.root.classList.remove("open");
       this._setStatus("Overlay fechado");
@@ -381,16 +403,20 @@
       this._updateMarkerSize();
     }
 
-    /* Ajusta o tamanho dos marcadores PROPORCIONAL ao tamanho do mapa,
-       MENOR e com margem de borda, para TODOS caberem na tela sem cortar
-       e sem precisar rolar. Recalcula em qualquer resolução (1366, 2K, 4K).
-       Reposiciona os marcadores já existentes com a nova margem de borda. */
+    /* Tamanho dos ícones: MENOR e proporcional ao mapa — todos cabem na
+       tela sem cortar e sem precisar rolar, em qualquer resolução. */
+    _markerPx() {
+      const w = this.stage.offsetWidth || 0;
+      if (!w) return 24;
+      // 3.4% do lado do mapa, limitado a 14–40px
+      return Math.max(14, Math.min(40, Math.round(w * 0.034)));
+    }
+
     _updateMarkerSize() {
       const w = this.stage.offsetWidth || 0;
       if (!w) return;
-      // 4% do lado do mapa, com limites — menor, para caber tudo na tela
-      const size = Math.max(18, Math.min(56, Math.round(w * 0.04)));
-      this.stage.style.setProperty("--marker-size", size + "px");
+      // tamanho controlado pelo CSS via --marker-size
+      this.stage.style.setProperty("--marker-size", this._markerPx() + "px");
       // reposiciona os marcadores já renderizados com a nova margem de borda
       this.layer.querySelectorAll(".marker").forEach(el => {
         this._positionMarker(el, parseFloat(el.dataset.x), parseFloat(el.dataset.y));
@@ -430,12 +456,12 @@
       el.style.top = cy + "%";
     }
 
-    /* Margem de segurança em % do mapa = metade do ícone em % do lado do mapa */
+    /* Margem de segurança em % do mapa = metade do ícone em % do lado do mapa
+       (mesmo cálculo do tamanho — ícones menores, menos empilhamento nas bordas) */
     _markerMarginPct() {
       const w = this.stage.offsetWidth || 0;
       if (!w) return 3;
-      const size = Math.max(20, Math.min(60, Math.round(w * 0.04)));
-      return ((size / 2) / w) * 100;
+      return ((this._markerPx() / 2) / w) * 100;
     }
 
     _removeMarker(marker) {
@@ -519,8 +545,14 @@
         return;
       }
       if (this._detecting) { this._stopDetect(); return; }   // alterna: para a detecção
+      const floatWasOpen = !!(this._pipWin && !this._pipWin.closed);
       try {
-        const stream = await navigator.mediaDevices.getDisplayMedia({ video: true, audio: false });
+        // 1) compartilha a tela e 2) ABRE A JANELA FLUTUANTE no MESMO clique —
+        // o navegador exige um clique para a janela sempre-no-topo, então ela
+        // é pedida junto do compartilhamento (o mapa já nasce sobre o jogo).
+        const streamP = navigator.mediaDevices.getDisplayMedia({ video: true, audio: false });
+        this._floatOnGame().catch(() => {});
+        const stream = await streamP;
         this._detectStream = stream;
         this._detectVideo = document.createElement("video");
         this._detectVideo.srcObject = stream;
@@ -536,12 +568,17 @@
         this._detectRect = null;        // retângulo do minimapa na tela (fração)
         if (this._locateBtn) this._locateBtn.textContent = "Parar detecção";
         this._setStatus("Detectando minimapa automaticamente…");
-        this._showHint("Compartilhando a tela. O app identifica sozinho o Sanctum e acompanha sua posição — nada mais a fazer.");
+        this._showHint((this._pipWin && !this._pipWin.closed)
+          ? "Janela do mapa aberta POR CIMA do jogo. O app identifica sozinho o Santuário e acompanha sua posição."
+          : "Compartilhando a tela. Marque <b>Sobrepor ao jogo</b> para abrir a janela por cima do jogo — " +
+            "o app identifica sozinho o Santuário e acompanha sua posição.");
         this._detectLoop();
         // se o usuário para a tela compartilhada, para a detecção
         stream.getVideoTracks()[0].addEventListener("ended", () => this._stopDetect());
       } catch (e) {
         this._setStatus("Compartilhamento de tela cancelado");
+        // cancelou a tela e a flutuante foi aberta só agora → fecha de novo
+        if (!floatWasOpen) this._closeFloat();
       }
     }
 
@@ -577,10 +614,13 @@
                   if (s) {
                     this.open(s);
                     this._setStatus("Santuário #" + det.id + " detectado", true);
+                    // se a janela flutuante está aberta, o mapa já aparece
+                    // nela (por cima do jogo) — mesma página, só mudou de janela
                     this._showHint("Santuário <b>#" + det.id + "</b> identificado automaticamente. " +
-                      "Acompanhando sua posição no mapa.");
-                    // se o usuário pediu para sobrepor ao jogo, abre o overlay flutuante
-                    if (this._overlayOnGame) this._floatOnGame();
+                      "Acompanhando sua posição no mapa." +
+                      ((this._pipWin && !this._pipWin.closed)
+                        ? ""
+                        : " Clique em <b>Sobrepor ao jogo</b> para ver por cima do jogo."));
                   }
                 }
               } catch (e) { /* erro de leitura — ignora e segue */ }
@@ -609,8 +649,8 @@
             } catch (e) { /* ignora erro de leitura do minimapa */ }
           }
 
-          // pausa leve para não saturar
-          await new Promise(r => setTimeout(r, 120));
+          // pausa leve para não saturar (no relógio da janela flutuante, se aberta)
+          await new Promise(r => this._sched(r, 120));
         }
       } finally {
         this._detecting = false;
@@ -662,44 +702,144 @@
       }
     }
 
-    /* ---------------- flutuar sobre o jogo (Document PiP) ----------------
-       Abre uma janela flutuante do navegador contendo SÓ o mapa transparente,
-       que você arrasta com o mouse para qualquer monitor — inclusive o
-       monitor onde o jogo está. A janela flutua acima do jogo. */
+    /* ---------------- janela SEPARADA sobre o jogo (Document PiP) ---------------
+       Abre uma janela do navegador SEMPRE POR CIMA do jogo — nunca atrás,
+       mesmo com o jogo em tela grande — contendo só o mapa, com fundo
+       transparente. O mapa continua atualizando sozinho (santuário detectado,
+       posição do jogador) porque é a MESMA página movida para a janela.
+       Limite do navegador: abrir a janela exige um clique — por isso ela abre
+       junto do clique em "Iniciar detecção automática" ou de "Sobrepor ao jogo". */
     async _floatOnGame() {
-      if (!document.documentElement.requestPictureInPicture) {
-        this._setStatus("Flutuar só no Chrome/Edge desktop (Document PiP)");
-        return;
+      if (this._pipWin && !this._pipWin.closed) return true;
+      const dpi = window.documentPictureInPicture;
+      if (!dpi || !dpi.requestWindow) {
+        this._setStatus("Janela flutuante só no Chrome/Edge desktop (Document PiP)");
+        return false;
       }
-      // esconde tudo menos o mapa → a janela flutuante mostra só o mapa
-      document.body.classList.add("floating");
-      this._centerStage();
       try {
-        await document.documentElement.requestPictureInPicture();
+        const sw = Math.round(this.stage.offsetWidth || 640);
+        const sh = Math.round(this.stage.offsetHeight || 640);
+        const pip = await dpi.requestWindow({
+          width: Math.min(sw + 24, (window.screen && window.screen.availWidth) || 1280),
+          height: Math.min(sh + 56, (window.screen && window.screen.availHeight) || 800)
+        });
+        this._pipWin = pip;
+        const pdoc = pip.document;
+
+        // fundo transparente + o mapa preenche a janela inteira
+        const style = pdoc.createElement("style");
+        style.textContent =
+          "html,body{margin:0;padding:0;width:100%;height:100%;" +
+          "background:transparent!important;overflow:hidden}" +
+          "#ovStage{position:absolute!important;left:0!important;top:0!important;" +
+          "width:100%!important;height:100%!important;border-radius:0!important;" +
+          "background:#0d0f14}";
+        pdoc.head.appendChild(style);
+        // copia os estilos do app para a janela flutuante
+        document.querySelectorAll('link[rel="stylesheet"], style').forEach(n => {
+          pdoc.head.appendChild(n.cloneNode(true));
+        });
+        pdoc.title = "Aniimo — mapa sobre o jogo";
+
+        // move SÓ o mapa para a janela (toolbar/controles ficam na principal)
+        pdoc.body.appendChild(this.stage);
+        this._updateMarkerSize();
+
+        this._onPipResize = () => this._updateMarkerSize();
+        pip.addEventListener("resize", this._onPipResize);
+        pip.addEventListener("pagehide", () => this._restoreStage());
+
+        this._setFloatUI(true);
+        this._setStatus("Janela aberta POR CIMA do jogo");
+        return true;
       } catch (e) {
-        document.body.classList.remove("floating");
-        this._setStatus("Não foi possível flutuar");
+        this._setStatus("Não foi possível abrir a janela flutuante");
+        return false;
       }
     }
 
-    /* ---------------- arrasto ---------------- */
+    /* devolve o mapa para a janela principal quando a flutuante fecha */
+    _restoreStage() {
+      const pip = this._pipWin;
+      this._pipWin = null;
+      if (pip && this._onPipResize) {
+        try { pip.removeEventListener("resize", this._onPipResize); } catch (e) {}
+      }
+      this._onPipResize = null;
+      try {
+        if (this.stage && this.root && this.stage.parentElement !== this.root) {
+          this.root.insertBefore(this.stage, this.root.firstChild);
+        }
+      } catch (e) {}
+      this._setFloatUI(false);
+      this._centerStage();
+      this._updateMarkerSize();
+      this._positionPlayer();
+      this._setStatus("Janela flutuante fechada");
+    }
+
+    _closeFloat() {
+      const pip = this._pipWin;
+      if (pip) {
+        try { pip.close(); } catch (e) {}
+      }
+      if (this._pipWin || (this.stage && this.stage.parentElement !== this.root)) {
+        this._restoreStage();
+      }
+    }
+
+    _toggleFloat() {
+      if (this._pipWin && !this._pipWin.closed) this._closeFloat();
+      else this._floatOnGame();
+    }
+
+    /* sincroniza checkbox + botão com o estado da janela flutuante */
+    _setFloatUI(open) {
+      this._overlayOnGame = !!open;
+      const chk = this.root.querySelector("#ovOverlay");
+      if (chk) chk.checked = !!open;
+      const btn = this.root.querySelector("#ovFluxar");
+      if (btn) btn.textContent = open ? "Fechar janela sobre o jogo" : "Flutuar sobre o jogo";
+    }
+
+    /* agenda no relógio da janela flutuante quando ela existe: janelas em
+       segundo plano têm os timers reduzidos pelo navegador (1/min depois de
+       ~5 min); a flutuante fica visível, então a detecção continua fluida
+       enquanto você joga com a aba principal escondida. */
+    _sched(fn, ms) {
+      try {
+        const v = (this._pipWin && !this._pipWin.closed) ? this._pipWin : window;
+        return v.setTimeout(fn, ms);
+      } catch (e) {
+        return window.setTimeout(fn, ms);
+      }
+    }
+
+    /* ---------------- arrasto ----------------
+       Os listeners vivem na janela DONO do mapa — assim o arrasto funciona
+       tanto na janela principal quanto na janela flutuante. */
     _drag(el) {
-      let drag = null;
       el.addEventListener("mousedown", e => {
-        if (e.target.closest(".toolbar") || e.target.closest(".marker") || e.target.closest(".pos-marker")) return;
+        if (e.target.closest(".marker") || e.target.closest(".pos-marker")) return;
         if (e.button !== 0) return;
-        drag = { x: e.clientX, y: e.clientY, left: el.offsetLeft, top: el.offsetTop };
+        let view = window;
+        try { view = el.ownerDocument.defaultView || window; } catch (err) {}
+        let drag = { x: e.clientX, y: e.clientY, left: el.offsetLeft, top: el.offsetTop };
         el.classList.add("dragging");
+        const onMove = ev => {
+          if (!drag) return;
+          el.style.left = (drag.left + ev.clientX - drag.x) + "px";
+          el.style.top = (drag.top + ev.clientY - drag.y) + "px";
+        };
+        const onUp = () => {
+          drag = null;
+          el.classList.remove("dragging");
+          view.removeEventListener("mousemove", onMove);
+          view.removeEventListener("mouseup", onUp);
+        };
+        view.addEventListener("mousemove", onMove);
+        view.addEventListener("mouseup", onUp);
         e.preventDefault();
-      });
-      window.addEventListener("mousemove", e => {
-        if (!drag) return;
-        el.style.left = (drag.left + e.clientX - drag.x) + "px";
-        el.style.top = (drag.top + e.clientY - drag.y) + "px";
-      });
-      window.addEventListener("mouseup", () => {
-        drag = null;
-        el.classList.remove("dragging");
       });
     }
   }

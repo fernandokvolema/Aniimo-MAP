@@ -206,11 +206,11 @@ body.floating .status-pill { display: none !important; }
 /* fallback visível por tipo — aparece quando a imagem do ícone falha */
 .stage .marker .dot-fallback {
   position: absolute;
-  inset: 6px;
+  inset: 2px;
   border-radius: 50%;
   display: grid;
   place-items: center;
-  font-size: 13px;
+  font-size: 10px;
   font-weight: 800;
   color: #10131a;
   pointer-events: none;
@@ -311,13 +311,13 @@ body.floating .status-pill { display: none !important; }
 }
 .toolbar .checkrow input { accent-color: var(--accent); width: 16px; height: 16px; }
 
-/* icon toggles */
-.toggles { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+/* icon toggles — MENORES: os ícones do canto esquerdo não ocupam mais espaço */
+.toggles { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; }
 .toggles button {
-  display: flex; align-items: center; gap: 6px;
-  font-size: 12px; padding: 6px 8px; text-align: left;
+  display: flex; align-items: center; gap: 4px;
+  font-size: 11px; padding: 4px 6px; text-align: left;
 }
-.toggles button img { width: 16px; height: 16px; }
+.toggles button img { width: 12px; height: 12px; flex: none; }
 .toggles button.off { opacity: .4; }
 
 /* calibration hint */
