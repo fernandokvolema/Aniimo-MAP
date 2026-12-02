@@ -304,6 +304,12 @@ body.floating .status-pill { display: none !important; }
 }
 .toolbar .row { display: flex; align-items: center; gap: 8px; margin: 6px 0; font-size: 13px; }
 .toolbar .row .val { color: var(--muted); min-width: 34px; text-align: right; font-variant-numeric: tabular-nums; }
+/* checkbox opção (ex: Sobrepor ao jogo) */
+.toolbar .checkrow {
+  display: flex; align-items: center; gap: 8px;
+  font-size: 13px; margin: 6px 0; cursor: pointer; user-select: none;
+}
+.toolbar .checkrow input { accent-color: var(--accent); width: 16px; height: 16px; }
 
 /* icon toggles */
 .toggles { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }

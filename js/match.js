@@ -148,7 +148,9 @@
     if (!W || !H) return null;
     const grid = 5;                 // 5x5 posições de busca
     const sizes = [0.12, 0.20];     // frações da tela para o lado do minimapa
-    let best = null;
+
+    // guarda todos os candidatos (região -> melhor sanctum) para conferência
+    const candidates = [];
 
     for (let gy = 0; gy < grid; gy++) {
       for (let gx = 0; gx < grid; gx++) {
@@ -166,22 +168,43 @@
           const regionData = ctx.getImageData(sx, sy, sw, sh).data;
           const capData = regionToGray(regionData, sw, sh, COMPARE);
 
+          // melhor sanctum para esta região
+          let bestHere = null;
           for (const s of sanctums) {
             try {
               const m = await getMapData(s);
               const score = ncc(capData, m.data, COMPARE);
-              if (!best || score > best.score) {
-                best = { id: s.id, score, sx, sy, sw, sh };
+              if (!bestHere || score > bestHere.score) {
+                bestHere = { id: s.id, score };
               }
             } catch (e) { /* mapa de referência não carregou */ }
+          }
+          if (bestHere) {
+            candidates.push({
+              id: bestHere.id, score: bestHere.score, sx, sy, sw, sh
+            });
           }
         }
       }
     }
-    if (!best || best.score <= 0) return null;
+    if (!candidates.length) return null;
+
+    // ordena por score. Aceita só se score alto E com margem sobre o
+    // segundo melhor — evita falsos positivos (NCC de imagens sem
+    // relação raramente passa de ~0.6; mapa real dá 0.7+).
+    candidates.sort((a, b) => b.score - a.score);
+    const best = candidates[0];
+    const second = candidates[1];
+    const SCORE_MIN = 0.70;
+    const MARGIN = 0.05;
+    const confident = best.score >= SCORE_MIN &&
+      (second ? (best.score - second.score >= MARGIN) : true);
+    if (!confident) return null;
+
     return {
       id: best.id,
       score: best.score,
+      confident,
       rect: {
         x: best.sx / W, y: best.sy / H,
         w: best.sw / W, h: best.sh / H

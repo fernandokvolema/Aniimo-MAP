@@ -65,6 +65,10 @@
       // posição do jogador
       this.playerPos = null; // {x, y} em % do mapa
 
+      // detecção contínua automática
+      this._detecting = false;
+      this._overlayOnGame = true;   // sobrepor o mapa sobre a tela do jogo
+
       this._build();
       this._bind();
     }
@@ -112,6 +116,7 @@
 
           <div class="panel">
             <h3>Localização</h3>
+            <label class="checkrow"><input type="checkbox" id="ovOverlay" checked> Sobrepor ao jogo</label>
             <button id="ovLocate" class="primary small" style="width:100%">Iniciar detecção automática</button>
             <button id="ovClearPos" class="small" style="width:100%;margin-top:6px">Limpar posição</button>
             <div id="ovPosInfo" style="color:var(--muted);font-size:11px;margin-top:6px"></div>
@@ -202,6 +207,12 @@
       // localização (detecção contínua automática — alterna iniciar/parar)
       this._locateBtn = this.root.querySelector("#ovLocate");
       this._locateBtn.addEventListener("click", () => this._startCapture());
+      // opção "Sobrepor ao jogo": se marcada, o mapa flutua sobre a tela do jogo
+      const overlayChk = this.root.querySelector("#ovOverlay");
+      if (overlayChk) {
+        overlayChk.checked = this._overlayOnGame;
+        overlayChk.addEventListener("change", e => { this._overlayOnGame = e.target.checked; });
+      }
       this.root.querySelector("#ovClearPos").addEventListener("click", () => {
         this.playerPos = null;
         this.playerEl.style.display = "none";
@@ -551,13 +562,15 @@
           const ctx = canvas.getContext("2d", { willReadFrequently: true });
           ctx.drawImage(video, 0, 0);
 
-          // (a) detecção do Sanctum — espaçada, só quando mudou ou não tem ainda
-          if ((!this._detectSanctumId || now - lastDetect > 2500) && now - lastDetect > 2500) {
-            lastDetect = now;
-            try {
-              const det = await window.ANIIMO_MATCH.detectMinimap(canvas, sanctums);
-              if (det && det.score > 0.4) {
-                if (det.id !== this._detectSanctumId) {
+          // (a) detecção do Sanctum — espaçada, só quando mudou ou não tem ainda.
+          // detectMinimap já filtra falsos positivos (score alto + margem),
+          // então só aceita detecção confiável.
+          if (!this._detectSanctumId || now - lastDetect > 3000) {
+            if (now - lastDetect > 3000) {
+              lastDetect = now;
+              try {
+                const det = await window.ANIIMO_MATCH.detectMinimap(canvas, sanctums);
+                if (det && det.confident && det.id !== this._detectSanctumId) {
                   this._detectSanctumId = det.id;
                   this._detectRect = det.rect;
                   const s = sanctums.find(x => x.id === det.id);
@@ -566,10 +579,12 @@
                     this._setStatus("Santuário #" + det.id + " detectado", true);
                     this._showHint("Santuário <b>#" + det.id + "</b> identificado automaticamente. " +
                       "Acompanhando sua posição no mapa.");
+                    // se o usuário pediu para sobrepor ao jogo, abre o overlay flutuante
+                    if (this._overlayOnGame) this._floatOnGame();
                   }
                 }
-              }
-            } catch (e) { /* erro de leitura — ignora e segue */ }
+              } catch (e) { /* erro de leitura — ignora e segue */ }
+            }
           }
 
           // (b) acompanha a posição do jogador no minimapa — a cada frame leve
