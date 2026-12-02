@@ -22,6 +22,17 @@
   // cache de canvases dos mapas (por url) -> {img, data, nccBase}
   const mapCache = new Map();
 
+  // Resolve a fonte de um mapa de referência. PREFERÊ imagens locais em
+  // maps/ (mesma origem → sem CORS, rápido, confiável). Depois usa um proxy
+  // CORS de imagem (weserv) que serve a imagem com cabeçalhos permitidos —
+  // sem isso o canvas fica "tainted" e o getImageData falha (matching quebrado).
+  // Só usa o aniimo.kr remoto direto por último (provavelmente sem CORS).
+  function mapSrc(s) {
+    const local = "maps/" + s.map; // ex: maps/sanctum_32.webp
+    const proxy = "https://images.weserv.nl/?url=" + s.url.replace(/^https?:\/\//, "");
+    return [local, proxy, s.url];   // tentativas em ordem
+  }
+
   function loadImage(src) {
     return new Promise((resolve, reject) => {
       const img = new Image();
@@ -64,13 +75,26 @@
     return num / Math.sqrt(da * db);
   }
 
-  async function getMapData(url) {
-    if (mapCache.has(url)) return mapCache.get(url);
-    const img = await loadImage(url);
-    const data = toGrayCanvas(img, COMPARE);
-    const entry = { data, w: img.width, h: img.height };
-    mapCache.set(url, entry);
-    return entry;
+  async function getMapData(s) {
+    // sanctum (objeto) → tentativas de fonte: local primeiro, remoto depois
+    const srcs = Array.isArray(s) ? s : mapSrc(s);
+    // cache por primeira fonte bem-sucedida
+    const key = (Array.isArray(s) ? s[0] : mapSrc(s)[0]);
+    if (mapCache.has(key)) return mapCache.get(key);
+
+    let lastErr;
+    for (const src of srcs) {
+      try {
+        const img = await loadImage(src);
+        const data = toGrayCanvas(img, COMPARE);
+        const entry = { data, w: img.width, h: img.height, src };
+        mapCache.set(key, entry);
+        return entry;
+      } catch (e) {
+        lastErr = e;
+      }
+    }
+    throw lastErr || new Error("Não foi carregar o mapa de referência");
   }
 
   /**
@@ -84,7 +108,7 @@
     const results = [];
     for (const s of sanctums) {
       try {
-        const m = await getMapData(s.url);
+        const m = await getMapData(s);
         const score = ncc(capData, m.data, COMPARE);
         results.push({ id: s.id, score, url: s.url });
       } catch (e) {
