@@ -221,6 +221,9 @@
       // toque no mapa (calibração ou posição)
       this.stage.addEventListener("click", e => this._onStageClick(e));
 
+      // tamanho dos marcadores se adapta quando a tela/janela é redimensionada
+      window.addEventListener("resize", () => this._updateMarkerSize());
+
       // teclado
       document.addEventListener("keydown", e => {
         if (!this.isOpen) return;
@@ -259,6 +262,8 @@
       this.root.querySelector("#ovModeLarge").classList.toggle("active", mode === "large");
       this.root.querySelector("#ovModeSmall").classList.toggle("active", mode === "small");
       this._renderMarkers();
+      // o tamanho do mapa mudou → recalcula o tamanho dos marcadores
+      this._updateMarkerSize();
       this._positionPlayer();
     }
 
@@ -361,6 +366,19 @@
         if (!icon) return;
         this._addMarkerEl(m.type, icon, m.x, m.y, true);
       });
+      this._updateMarkerSize();
+    }
+
+    /* Ajusta o tamanho dos marcadores PROPORCIONAL ao tamanho do mapa,
+       para ficar adequado e visível em qualquer tela (1366x720, 2K, 4K)
+       ou qualquer tamanho da caixa do mapa. O mapa é quadrado 2048x2048;
+       os marcadores cabem bem em ~5.5% do lado do mapa. */
+    _updateMarkerSize() {
+      const w = this.stage.offsetWidth || 0;
+      if (!w) return;
+      // 5.5% do lado do mapa, com limites para não ficar minúsculo nem enorme
+      const size = Math.max(22, Math.min(72, Math.round(w * 0.055)));
+      this.stage.style.setProperty("--marker-size", size + "px");
     }
 
     _addMarkerEl(layer, icon, x, y, manual) {
@@ -368,10 +386,7 @@
       el.className = "marker" + (manual ? " manual" : " exact");
       el.style.left = x + "%";
       el.style.top = y + "%";
-      const size = 40;
-      el.style.width = size + "px";
-      el.style.height = size + "px";
-      // cor de fallback por tipo (aparece se a imagem falhar)
+      // tamanho controlado pelo CSS via --marker-size (proporcional ao mapa)
       el.dataset.layer = layer;
       el.innerHTML = `<img src="${icon.img}" alt="${icon.label}" onerror="this.style.display='none';this.parentElement.classList.add('img-failed')">
                        <span class="dot-fallback">${icon.label.slice(0, 1)}</span>
