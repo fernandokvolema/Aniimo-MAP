@@ -42,7 +42,7 @@
     constructor(root) {
       this.root = root;
       this.sanctum = null;
-      this.open = false;
+      this.isOpen = false;
 
       // estado visual
       this.opacity = 0.55;
@@ -221,7 +221,7 @@
 
       // teclado
       document.addEventListener("keydown", e => {
-        if (!this.open) return;
+        if (!this.isOpen) return;
         if (e.key === "Escape") this.close();
         else if (e.key === "+") this._adjustZoom(0.1);
         else if (e.key === "-") this._adjustZoom(-0.1);
@@ -255,7 +255,7 @@
     /* ---------------- abertura / fechamento ---------------- */
     open(sanctum) {
       this.sanctum = sanctum;
-      this.open = true;
+      this.isOpen = true;
       this.root.classList.add("open");
       this.mapImg.src = sanctum.url;
       this.root.querySelector("#ovTitle").textContent = sanctum.title;
@@ -275,7 +275,7 @@
     }
 
     close() {
-      this.open = false;
+      this.isOpen = false;
       this.root.classList.remove("open");
       this._setStatus("Overlay fechado");
       this._hideHint();
